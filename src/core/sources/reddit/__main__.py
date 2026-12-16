@@ -1,8 +1,10 @@
 """Reddit source — command line. `./run reddit …` wraps this.
 
+    search TERMS… --in SUBS     the top posts + comments about TERMS in SUBS (and/or
+                                by --user), printed — Reddit search, done reliably
     find TERMS…                 which subreddits discuss these terms (writes nothing)
     pull NAME                   pull a topic from config/reddit_topics.yaml once
-    pull --terms … --in …       pull an ad-hoc topic once
+    pull --terms … --in …       pull an ad-hoc topic once (also --own, --user)
     export NAME                 top posts + comments as Markdown or JSON
     topics                      topics in the config file and in the database
     add NAME --terms … --in …   add a topic to the config file
@@ -10,7 +12,13 @@
     remove NAME                 take it out of the config file (its posts stay)
     daily                       pull every followed topic from where it left off
 
+Windows: --days N (default 90), or --since 2026-01-01 [--until 2026-03-31]
+(dates are UTC days; --until includes that day).
+
 Examples:
+    python -m core.sources.reddit search "carbon fiber" --in RKLB,Composites --days 365
+    python -m core.sources.reddit pull --name rklb-q1 --own RKLB --since 2026-01-01 --until 2026-03-31
+    python -m core.sources.reddit pull --name a-user --user someone --days 30
     python -m core.sources.reddit find "carbon fiber" "carbon composite" --seed RKLB
     python -m core.sources.reddit pull --name carbon-composites \\
         --terms "carbon fiber,carbon composite" --in Composites,CarbonFiber,RKLB --days 365
@@ -43,6 +51,40 @@ logger = logging.getLogger("core.sources.reddit")
 
 def _split(value: str | None) -> list[str]:
     return [v.strip() for v in (value or "").split(",") if v.strip()]
+
+
+def _when(value: str, end_of_day: bool = False) -> datetime:
+    """'2026-01-31' (a UTC day) or an ISO time → an aware datetime. A bare day
+    as an end means the end of that day."""
+    try:
+        dt = datetime.fromisoformat(value.strip())
+    except ValueError:
+        raise ValueError(f"not a date: {value!r} (use YYYY-MM-DD)") from None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    if end_of_day and len(value.strip()) == 10:
+        dt += timedelta(days=1)
+    return dt
+
+
+def _window(args: argparse.Namespace, now: datetime,
+            default_days: int | None = 90) -> tuple[datetime | None, datetime]:
+    """[after, before) from --since/--until, else --days back from now."""
+    before = _when(args.until, end_of_day=True) if getattr(args, "until", None) else now
+    before = min(before, now)
+    if getattr(args, "since", None):
+        after: datetime | None = _when(args.since)
+    elif getattr(args, "days", None) or default_days:
+        after = before - timedelta(days=args.days or default_days)
+    else:
+        after = None
+    if after is not None and after >= before:
+        raise ValueError(f"empty window: {after:%Y-%m-%d} → {before:%Y-%m-%d}")
+    return after, before
+
+
+def _window_text(after: datetime | None, before: datetime) -> str:
+    return (f"{after:%Y-%m-%d}" if after else "the beginning") + f" → {before:%Y-%m-%d %H:%M} UTC"
 
 
 def _print(text: str = "") -> None:
@@ -93,19 +135,22 @@ def _render_pull(rep: PullReport, top: list) -> list[str]:
     lines = [
         f"## Reddit pull — {rep.topic} {icon} {rep.status}",
         "",
-        f"Window: {rep.window_start:%Y-%m-%d} → {rep.window_end:%Y-%m-%d %H:%M} UTC",
+        f"Window: {_window_text(rep.window_start, rep.window_end)}",
+        "",
         (f"Posts about the topic: **{rep.posts_matched}** "
          f"({rep.posts_new} new, {rep.posts_updated} already stored) · "
-         f"comments saved: {rep.comments_saved}"),
+         f"comments about it: **{rep.comments_matched}** · "
+         f"top comments fetched: {rep.comments_saved}"),
         "",
-        "| Subreddit | Role | Read by | Posts read | Complete |",
+        "| Read | Role | How | Items read | Complete |",
         "|---|---|---|---|---|",
     ]
     for r in rep.reads:
-        lines.append(f"| r/{r.subreddit} | {r.role} | {r.method} | {r.posts_read} | "
-                     f"{'yes' if r.complete else 'no'} |")
+        lines.append(f"| {r.label} | {r.role} | {r.method} | {r.posts_read} | "
+                     f"{'yes' if r.complete else '**no**'} |")
     if rep.notes:
-        lines += ["", "Incomplete:"] + [f"- {n}" for n in rep.notes]
+        lines += ["", "Incomplete (what was read is stored; pulling again fills gaps):"]
+        lines += [f"- {n}" for n in rep.notes]
     if top:
         lines += ["", "Top posts:"]
         for i, ep in enumerate(top, 1):
@@ -116,32 +161,67 @@ def _render_pull(rep: PullReport, top: list) -> list[str]:
     return lines
 
 
-def cmd_pull(args: argparse.Namespace) -> int:
-    if args.name and not args.terms and not args.own and not args.within:
-        topic = _topic_or_exit(args.name)
-    elif args.terms or args.own:
-        name = args.name or slugify((_split(args.terms) or _split(args.own))[0])
-        topic = Topic(name=name, label=args.label or "", terms=_split(args.terms),
-                      own_subreddits=_split(args.own), search_subreddits=_split(args.within),
-                      ticker=args.ticker)
-    else:
-        sys.exit("Name a topic from the config file, or give --terms/--in (and/or --own).")
+def _adhoc_topic(args: argparse.Namespace, terms: list[str]) -> Topic:
+    own, within, users = _split(args.own), _split(args.within), _split(args.user)
+    if not (own or within or users):
+        raise ValueError("say where to read: --in SUBS (search them), --own SUBS (every "
+                         "post) and/or --user NAMES. The archive can't search all of "
+                         "Reddit; `find` suggests subreddits.")
+    if within and not terms:
+        raise ValueError("--in needs --terms: only posts that mention a term count there "
+                         "(use --own for every post)")
+    name = args.name or slugify((terms or own or users)[0])
+    return Topic(name=name, label=args.label or "", terms=terms, own_subreddits=own,
+                 search_subreddits=within, users=users, ticker=args.ticker,
+                 match_comments=not args.no_comment_search)
+
+
+def _pull(args: argparse.Namespace, topic: Topic) -> tuple[PullReport, export_mod.TopicExport]:
     now = datetime.now(tz=UTC)
-    after = now - timedelta(days=args.days)
+    after, before = _window(args, now)
     cfg = IngestConfig()
     if args.max_scan:
         cfg.pull.max_scan = args.max_scan
-    rep = pull_once(topic, after, now, cfg=cfg, now=now, comment_posts=args.comments_on)
+        cfg.once_max_scan = args.max_scan
+    rep = pull_once(topic, after, before, cfg=cfg, now=now, comment_posts=args.comments_on)
     conn = store.connect()
-    exp = export_mod.build(conn, topic.name, since=after, top=args.top, comments=args.comments)
+    exp = export_mod.build(conn, topic.name, since=after, until=before, top=args.top,
+                           comments=args.comments)
     conn.close()
+    return rep, exp
+
+
+def cmd_pull(args: argparse.Namespace) -> int:
+    if args.name and not (args.terms or args.own or args.within or args.user):
+        topic = _topic_or_exit(args.name)
+    else:
+        topic = _adhoc_topic(args, _split(args.terms))
+    rep, exp = _pull(args, topic)
     _print("\n".join(_render_pull(rep, exp.posts)))
     _print(f"\nStored in {store.default_db_path()}. Export: "
-           f"python -m core.sources.reddit export {topic.name} --days {args.days}")
+           f"python -m core.sources.reddit export {topic.name} --since "
+           f"{rep.window_start:%Y-%m-%d}")
     if args.export:
         _write_export(exp, args.export)
     for line in error_log.summary_lines("arctic_shift"):
         _print(line)
+    return 1 if rep.status == "failed" else 0
+
+
+def cmd_search(args: argparse.Namespace) -> int:
+    topic = _adhoc_topic(args, args.terms)
+    rep, exp = _pull(args, topic)
+    icon = {"ok": "", "partial": " ⚠️ partial", "failed": " ❌ failed"}[rep.status]
+    _print(export_mod.to_markdown(exp).rstrip())
+    _print("")
+    _print(f"---\nRead{icon}: " + " · ".join(
+        f"{r.label} {r.posts_read}{'' if r.complete else ' (incomplete)'}" for r in rep.reads))
+    for n in rep.notes:
+        _print(f"  ! {n}")
+    _print(f"Stored as topic '{topic.name}' in {store.default_db_path()}"
+           f" — export it again any time: python -m core.sources.reddit export {topic.name}")
+    if args.out:
+        _write_export(exp, args.out)
     return 1 if rep.status == "failed" else 0
 
 
@@ -157,13 +237,14 @@ def _write_export(exp: export_mod.TopicExport, out: str, fmt: str | None = None)
 
 def cmd_export(args: argparse.Namespace) -> int:
     conn = store.connect()
-    since = datetime.now(tz=UTC) - timedelta(days=args.days) if args.days else None
-    exp = export_mod.build(conn, args.name, since=since, top=None if args.all else args.top,
+    since, until = _window(args, datetime.now(tz=UTC), default_days=None)
+    exp = export_mod.build(conn, args.name, since=since, until=until,
+                           top=None if args.all else args.top,
                            comments=args.comments, sort=args.sort)
     conn.close()
-    if not exp.posts_total:
-        _print(f"No stored posts for '{args.name}'"
-               + (f" in the last {args.days} days" if args.days else "") + ". Pull it first.")
+    if not exp.posts_total and not exp.comments_total:
+        _print(f"Nothing stored for '{args.name}' in {_window_text(since, until)}. "
+               "Pull it first.")
         return 1
     if args.out:
         _write_export(exp, args.out, args.format)
@@ -182,7 +263,8 @@ def cmd_topics(_: argparse.Namespace) -> int:
         _print("  none yet — add one with `add`")
     for t in topics.values():
         where = ", ".join(["r/" + s + " (all)" for s in t.own_subreddits]
-                          + ["r/" + s for s in t.search_subreddits])
+                          + ["r/" + s for s in t.search_subreddits]
+                          + ["u/" + u for u in t.users])
         _print(f"  {'●' if t.follow else '○'} {t.name:24} terms: {', '.join(t.terms) or '—'}")
         _print(f"    {'':24} in: {where}")
     conn = store.connect()
@@ -203,7 +285,8 @@ def cmd_add(args: argparse.Namespace) -> int:
         sys.exit(f"'{args.name}' already exists — use --replace to overwrite it.")
     topic = Topic(name=args.name, label=args.label or "", terms=_split(args.terms),
                   own_subreddits=_split(args.own), search_subreddits=_split(args.within),
-                  ticker=args.ticker, follow=args.follow, first_days=args.first_days)
+                  users=_split(args.user), ticker=args.ticker, follow=args.follow,
+                  first_days=args.first_days, match_comments=not args.no_comment_search)
     topics[args.name] = topic
     path = save_topics(topics)
     _print(f"Saved '{args.name}' to {path}" + (" — followed daily." if args.follow else "."))
@@ -258,26 +341,53 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--json", help="also write the full result here")
     f.set_defaults(func=cmd_find)
 
+    def where(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--in", dest="within",
+                       help="subreddits to search: posts (and comments) that mention a term")
+        p.add_argument("--own", help="subreddits where every post counts")
+        p.add_argument("--user", help="Reddit users whose posts and comments count "
+                                      "(with terms: those that mention one)")
+        p.add_argument("--no-comment-search", action="store_true",
+                       help="don't look for comments that mention a term")
+
+    def window(p: argparse.ArgumentParser, days: int | None) -> None:
+        p.add_argument("--days", type=int, default=days,
+                       help=f"the last N days{f' (default {days})' if days else ''}")
+        p.add_argument("--since", help="from this UTC day (YYYY-MM-DD), instead of --days")
+        p.add_argument("--until", help="up to and including this UTC day (default: now)")
+
+    def reading(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--ticker", help="makes it a stock topic ($TICKER handling)")
+        p.add_argument("--label")
+        p.add_argument("--top", type=int, default=10, help="posts (and comments) shown, default 10")
+        p.add_argument("--comments", type=int, default=10, help="comments per post shown")
+        p.add_argument("--comments-on", type=int, default=None,
+                       help="fetch the comments of the top N posts (default 10)")
+        p.add_argument("--max-scan", type=int, default=None,
+                       help="posts read per subreddit (default 10,000)")
+
+    s_ = sub.add_parser("search", help="top posts + comments about terms, in subreddits/users")
+    s_.add_argument("terms", nargs="+", help='e.g. "carbon fiber" "carbon composite"')
+    s_.add_argument("--name", help="topic name to store it under (default: from the first term)")
+    where(s_)
+    window(s_, 90)
+    reading(s_)
+    s_.add_argument("--out", help="also write the result here (.md or .json)")
+    s_.set_defaults(func=cmd_search)
+
     p = sub.add_parser("pull", help="pull a topic once (research)")
     p.add_argument("name", nargs="?", help="a topic in the config file (or the name for --terms)")
     p.add_argument("--name", dest="name_opt", help="name for an ad-hoc topic")
     p.add_argument("--terms", help="comma-separated terms")
-    p.add_argument("--in", dest="within", help="subreddits where posts must mention a term")
-    p.add_argument("--own", help="subreddits where every post counts")
-    p.add_argument("--ticker", help="makes it a stock topic ($TICKER handling)")
-    p.add_argument("--label")
-    p.add_argument("--days", type=int, default=90, help="window, default 90")
-    p.add_argument("--top", type=int, default=10, help="posts listed, default 10")
-    p.add_argument("--comments", type=int, default=10, help="comments per post in the export")
-    p.add_argument("--comments-on", type=int, default=None,
-                   help="fetch comments for the top N posts (default 10)")
-    p.add_argument("--max-scan", type=int, default=None, help="posts read per subreddit")
+    where(p)
+    window(p, 90)
+    reading(p)
     p.add_argument("--export", help="also write the export here (.md or .json)")
     p.set_defaults(func=cmd_pull)
 
     e = sub.add_parser("export", help="top posts + comments, for analysis")
     e.add_argument("name")
-    e.add_argument("--days", type=int, default=None, help="only posts from the last N days")
+    window(e, None)
     e.add_argument("--top", type=int, default=10)
     e.add_argument("--all", action="store_true", help="every post, not just the top")
     e.add_argument("--comments", type=int, default=10)
@@ -291,8 +401,10 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("add", help="add a topic to the config file")
     a.add_argument("name")
     a.add_argument("--terms")
-    a.add_argument("--in", dest="within")
-    a.add_argument("--own")
+    a.add_argument("--in", dest="within", help="subreddits to search for the terms")
+    a.add_argument("--own", help="subreddits where every post counts")
+    a.add_argument("--user", help="users whose posts and comments count")
+    a.add_argument("--no-comment-search", action="store_true")
     a.add_argument("--ticker")
     a.add_argument("--label")
     a.add_argument("--follow", action="store_true", help="pull it daily")

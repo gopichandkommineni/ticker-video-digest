@@ -10,10 +10,12 @@ HTTPS, with no key. What it is like in practice (measured 2026-12-16):
   `422 "Timeout. Maybe slow down a bit"`, on small subreddits as much as big
   ones. Retrying after a few seconds recovered every one we tried, so every
   call here retries those (and transport errors, 429 and 5xx).
-- **Reading is reliable, text search is not**: listing a subreddit's posts
-  works; a keyword search inside a big subreddit times out most of the time,
-  and a keyword search across all of Reddit is refused outright (400: it needs
-  a subreddit or an author). The pull layer is built around that.
+- **Reading is reliable, post text search is not**: listing a subreddit's or
+  a user's posts works; a keyword search of posts inside a big subreddit times
+  out most of the time (even one week at a time), and a keyword search across
+  all of Reddit is refused outright (400: it needs a subreddit or an author).
+  Searching *comments* by text inside a subreddit does work. The pull layer
+  is built around that.
 - **No relevance or score ordering**: results come newest first only.
 
 Every call returns a result that says whether it worked and, for paged reads,
@@ -172,52 +174,27 @@ class ArchiveClient:
                     "%Y-%m-%d %H:%M")
         error_log.record("arctic_shift", status, reason, endpoint=endpoint, **context)
 
-    # --- posts -----------------------------------------------------------------
+    # --- paged reads ---------------------------------------------------------------
 
-    @staticmethod
-    def _post_params(subreddit: str | None, author: str | None, query: str | None,
-                     after: datetime | None, before: datetime | None, limit: int) -> dict:
-        params: dict = {"limit": min(max(limit, 1), PAGE_SIZE), "sort": "desc"}
-        if subreddit:
-            params["subreddit"] = subreddit
-        if author:
-            params["author"] = author
-        if query:
-            params["query"] = query
-        if after is not None:
-            params["after"] = epoch(after)
-        if before is not None:
-            params["before"] = epoch(before)
-        return params
-
-    def posts(
-        self,
-        *,
-        subreddit: str | None = None,
-        author: str | None = None,
-        query: str | None = None,
-        after: datetime | None = None,
-        before: datetime | None = None,
-        max_items: int = 500,
-        retry_delays: tuple[float, ...] | None = None,
-    ) -> PagedRead:
-        """Posts newest → oldest in [after, before), paging with a `before` cursor.
-
-        *subreddit* or *author* is required by the archive; *query* adds its
-        (unreliable) full-text search on top. Stops when the window is
-        exhausted (complete), when *max_items* is reached with more remaining
-        (capped), or when a page fails after its retries (incomplete).
-        """
+    def _paged(self, endpoint: str, params: dict, after: datetime | None,
+               before: datetime | None, max_items: int,
+               retry_delays: tuple[float, ...] | None) -> PagedRead:
+        """*endpoint* newest → oldest in [after, before), paging with a `before`
+        cursor. Stops when the window is exhausted (complete), when *max_items*
+        is reached with more remaining (capped), or when a page fails after its
+        retries (incomplete)."""
         out: list[dict] = []
         seen: set[str] = set()
         cursor = before
         first_status: int | None = None
         pages = 0
         while True:
-            want = PAGE_SIZE
-            resp = self.call("posts/search",
-                             self._post_params(subreddit, author, query, after, cursor, want),
-                             retry_delays=retry_delays)
+            page = {**params, "limit": PAGE_SIZE, "sort": "desc"}
+            if after is not None:
+                page["after"] = epoch(after)
+            if cursor is not None:
+                page["before"] = epoch(cursor)
+            resp = self.call(endpoint, page, retry_delays=retry_delays)
             if first_status is None:
                 first_status = resp.status
             if not resp.ok:
@@ -230,26 +207,70 @@ class ArchiveClient:
                 ts = created(it)
                 if ts is not None:
                     oldest = ts if oldest is None else min(oldest, ts)
-                pid = str(it.get("id") or it.get("name") or "")
-                if not pid or pid in seen:
+                iid = str(it.get("id") or it.get("name") or "")
+                if not iid or iid in seen:
                     continue
-                seen.add(pid)
+                seen.add(iid)
                 out.append(it)
                 progressed = True
                 if len(out) >= max_items:
-                    more = len(resp.items) >= want
+                    more = len(resp.items) >= PAGE_SIZE
                     return PagedRead(status=first_status, items=out, complete=not more,
                                      pages=pages, capped=more)
-            if len(resp.items) < want:
+            if len(resp.items) < PAGE_SIZE:
                 return PagedRead(status=first_status, items=out, complete=True, pages=pages)
             if not progressed or oldest is None:
-                # The cursor cannot advance (a page of one second's posts, or no
+                # The cursor cannot advance (a page of one second's items, or no
                 # timestamps): say so rather than loop.
                 return PagedRead(status=first_status, items=out, complete=False, pages=pages,
                                  error="page cursor could not advance")
             cursor = oldest
             if self.page_pause:
                 self._sleep(self.page_pause)
+
+    # --- posts -----------------------------------------------------------------
+
+    def posts(
+        self,
+        *,
+        subreddit: str | None = None,
+        author: str | None = None,
+        query: str | None = None,
+        after: datetime | None = None,
+        before: datetime | None = None,
+        max_items: int = 500,
+        retry_delays: tuple[float, ...] | None = None,
+    ) -> PagedRead:
+        """Posts newest → oldest in [after, before).
+
+        *subreddit* or *author* is required by the archive; *query* adds its
+        (unreliable) full-text search on top.
+        """
+        params: dict = {}
+        if subreddit:
+            params["subreddit"] = subreddit
+        if author:
+            params["author"] = author
+        if query:
+            params["query"] = query
+        return self._paged("posts/search", params, after, before, max_items, retry_delays)
+
+    def posts_by_ids(self, ids: list[str],
+                     retry_delays: tuple[float, ...] | None = None) -> ArchiveResponse:
+        """Posts by id (with or without t3_), up to 100 per call: the threads
+        that matched comments belong to."""
+        bare = sorted({i.removeprefix("t3_") for i in ids if i})
+        items: list[dict] = []
+        status, error, attempts = 200, "", 0
+        for i in range(0, len(bare), PAGE_SIZE):
+            resp = self.call("posts/ids", {"ids": ",".join(bare[i:i + PAGE_SIZE])},
+                             retry_delays=retry_delays)
+            attempts += resp.attempts
+            if not resp.ok:
+                status, error = resp.status, resp.error
+                continue
+            items += resp.items
+        return ArchiveResponse(status=status, items=items, error=error, attempts=attempts)
 
     # --- comments ----------------------------------------------------------------
 
@@ -265,6 +286,29 @@ class ArchiveClient:
         if resp.ok and not resp.items:
             resp = self.call("comments/search", {**params, "link_id": f"t3_{bare}"})
         return resp
+
+    def comment_search(
+        self,
+        *,
+        subreddit: str | None = None,
+        author: str | None = None,
+        body: str | None = None,
+        after: datetime | None = None,
+        before: datetime | None = None,
+        max_items: int = 1_000,
+        retry_delays: tuple[float, ...] | None = None,
+    ) -> PagedRead:
+        """Comments newest → oldest in [after, before): a subreddit's or a
+        user's, optionally only those whose text contains *body*. Unlike post
+        text search, comment text search answers reliably (measured 2026-12-16)."""
+        params: dict = {}
+        if subreddit:
+            params["subreddit"] = subreddit
+        if author:
+            params["author"] = author
+        if body:
+            params["body"] = body
+        return self._paged("comments/search", params, after, before, max_items, retry_delays)
 
     # --- subreddits -----------------------------------------------------------
 

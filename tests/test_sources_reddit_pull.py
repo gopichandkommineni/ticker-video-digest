@@ -4,7 +4,7 @@ from datetime import timedelta
 from core.sources.reddit.pull import PullConfig, pull_topic, pull_topics, rank, to_item
 from core.sources.reddit.topics import Topic, stock_topic
 
-from .reddit_fakes import NOW, FakeArchive, post
+from .reddit_fakes import NOW, FakeArchive, comment, post
 
 
 def _window(days=7):
@@ -34,7 +34,10 @@ def test_own_subreddit_keeps_every_post_search_subreddit_only_matches():
     res = pull_topic(topic, *_window(), fake)
     got = {m.item.item_id: (m.via, m.matched) for m in res.matches}
     assert got == {"o1": ("subreddit", "RKLB"), "s1": ("search", "carbon fiber, Neutron")}
-    assert res.status == "ok" and [r.method for r in res.reads] == ["listing", "listing"]
+    assert res.status == "ok"
+    assert [(r.label, r.method) for r in res.reads] == [
+        ("r/RKLB", "listing"), ("r/stocks", "listing"),
+        ("r/RKLB comments", "search"), ("r/stocks comments", "search")]
 
 
 def test_a_subreddit_shared_by_many_topics_is_listed_once():
@@ -74,7 +77,8 @@ def test_refused_search_slices_fall_back_to_listing_and_say_so_when_it_runs_out(
     fake2 = FakeArchive(busy)
     fake2.refuse_search.add("stocks")
     fake2.refuse_listing.add("stocks")
-    res2 = pull_topic(topic, NOW - timedelta(days=90), NOW, fake2,
+    posts_only = topic.model_copy(update={"match_comments": False})
+    res2 = pull_topic(posts_only, NOW - timedelta(days=90), NOW, fake2,
                       PullConfig(max_scan=150, search_chunk_days=30))
     assert res2.status == "failed" and "could not be read" in res2.notes[0]
 
@@ -115,3 +119,97 @@ def test_rank_orders_by_score_comments_or_date():
     assert [i.item_id for i in rank(items, "top")] == ["b", "a", "c"]
     assert [i.item_id for i in rank(items, "comments")] == ["a", "c", "b"]
     assert [i.item_id for i in rank(items, "new")] == ["a", "c", "b"]
+
+
+# --- users, comments, recovery ------------------------------------------------------
+
+def test_a_users_posts_and_comments_count_wherever_they_are():
+    fake = FakeArchive(
+        [post("u1", "stocks", "my thoughts on rates", author="analyst"),
+         post("u2", "RKLB", "Neutron carbon fiber tanks", author="analyst"),
+         post("x1", "RKLB", "someone else", author="other")],
+        loose_comments=[comment("c1", "zz", "buying more", author="analyst", sub="wallstreetbets",
+                                link_title="Daily thread")])
+    everything = Topic(name="t", users=["u/analyst"])
+    res = pull_topic(everything, *_window(), fake)
+    assert {m.item.item_id: m.via for m in res.matches} == {"u1": "user", "u2": "user"}
+    assert [(m.item.item_id, m.matched) for m in res.comment_matches] == [("c1", "u/analyst")]
+    assert res.comment_matches[0].item.extra == {"post_id": "zz", "post_title": "Daily thread"}
+    assert [r.label for r in res.reads] == ["u/analyst"] and res.status == "ok"
+    # With terms, only what mentions one.
+    on_topic = Topic(name="t", users=["analyst"], terms=["carbon fiber"])
+    res = pull_topic(on_topic, *_window(), fake)
+    assert [m.item.item_id for m in res.matches] == ["u2"]
+    assert res.matches[0].matched == "u/analyst: carbon fiber" and not res.comment_matches
+
+
+def test_comments_that_mention_a_term_are_found_in_the_topics_subreddits():
+    fake = FakeArchive(
+        [post("p", "RKLB", "Daily discussion")],
+        loose_comments=[
+            comment("k1", "p", "Neutron's carbon fiber tanks look great", score=40, sub="RKLB"),
+            comment("k2", "p", "nothing to see", sub="RKLB"),
+            comment("k3", "q", "carbonfiber is not a whole word", sub="RKLB"),
+            comment("k4", "r", "carbon fiber on a bike", sub="cycling"),       # not a topic sub
+            comment("k5", "s", "old carbon fiber talk", sub="RKLB", hours_ago=24 * 100),
+        ])
+    topic = Topic(name="t", terms=["carbon fiber"], own_subreddits=["RKLB"])
+    res = pull_topic(topic, *_window(), fake)
+    assert [m.item.item_id for m in res.matches] == ["p"]                   # own: every post
+    assert [(m.item.item_id, m.via, m.matched) for m in res.comment_matches] == [
+        ("k1", "search", "carbon fiber")]                                    # but not every comment
+    assert any(c.get("comments") and c["body"] == "carbon fiber" for c in fake.log)
+    off = topic.model_copy(update={"match_comments": False})
+    res = pull_topic(off, *_window(), fake)
+    assert not res.comment_matches and all(r.role != "comments" for r in res.reads)
+
+
+def test_a_failed_comment_search_is_reported_and_the_posts_still_count():
+    fake = FakeArchive([post("s1", "stocks", "Neutron news")])
+    fake.refuse_comment_search.add("stocks")
+    topic = Topic(name="t", terms=["Neutron"], search_subreddits=["stocks"])
+    res = pull_topic(topic, *_window(), fake)
+    assert [m.item.item_id for m in res.matches] == ["s1"]
+    assert res.status == "partial"
+    assert res.notes == [("r/stocks comments: comment search failed for 1 of 1 slices "
+                          f"('Neutron' {NOW - timedelta(days=7):%Y-%m-%d}–{NOW:%Y-%m-%d})")]
+
+
+def test_a_listing_cut_short_gets_a_slower_second_pass():
+    fake = FakeArchive([post(f"p{i}", "RKLB", "launch", hours_ago=1 + i) for i in range(10)])
+    fake.cut_short.add("rklb")
+    topic = Topic(name="t", own_subreddits=["RKLB"])
+    res = pull_topic(topic, *_window(), fake)
+    assert len(res.matches) == 10 and res.status == "ok"
+    no_recovery = PullConfig(recovery_delays=())
+    cut = FakeArchive(fake.data)
+    cut.cut_short.add("rklb")
+    res = pull_topic(topic, *_window(), cut, no_recovery)
+    assert len(res.matches) == 5 and res.status == "partial"
+    assert "read back to" in res.notes[0]
+
+
+def test_a_comment_search_that_times_out_is_halved_until_it_reads():
+    # A busy subreddit: the archive only finishes comment searches of ≤ 4 days.
+    found = [comment(f"m{i}", f"t{i}", "Neutron update", sub="RKLB", hours_ago=24 * i + 3)
+             for i in range(14)]
+    fake = FakeArchive(loose_comments=found)
+    fake.comment_span_days = 4
+    topic = Topic(name="t", terms=["Neutron"], search_subreddits=["RKLB"])
+    res = pull_topic(topic, NOW - timedelta(days=14), NOW, fake)
+    assert len(res.comment_matches) == 14 and res.status == "ok"
+    searches = [e for e in fake.log if e.get("comments")]
+    assert max(e["before"] - e["after"] for e in searches) == timedelta(days=14)
+    assert all(e["before"] - e["after"] <= timedelta(days=14) for e in searches)
+
+
+def test_halving_stops_at_its_budget_and_names_what_it_could_not_read():
+    fake = FakeArchive(loose_comments=[comment("m", "t", "Neutron", sub="RKLB", hours_ago=24 * 25)])
+    fake.refuse_comment_search.add("rklb")
+    topic = Topic(name="t", terms=["Neutron"], search_subreddits=["RKLB"])
+    cfg = PullConfig(recovery_delays=())
+    res = pull_topic(topic, NOW - timedelta(days=30), NOW, fake, cfg)
+    searches = [e for e in fake.log if e.get("comments")]
+    assert len(searches) == 1 + cfg.comment_split_reads       # the whole slice, then its budget of halves
+    assert res.status == "partial" and res.comment_matches == []
+    assert f"{NOW - timedelta(days=30):%Y-%m-%d}–{NOW:%Y-%m-%d}" in res.notes[-1]
