@@ -1,7 +1,6 @@
-from core.social_media.reddit.apewisdom_client import (
-    fetch_apewisdom_universe,
-    filter_to_universe,
-)
-from core.social_media.reddit.client import RedditScraper
+"""Stock-specific Reddit tools: ApeWisdom mention counts, which subreddits
+belong to which stock (resolver/, discovery, catalog, match), and the daily
+per-stock digest (digest/).
 
-__all__ = ["RedditScraper", "fetch_apewisdom_universe", "filter_to_universe"]
+Pulling posts and comments is the Reddit *source*: core.sources.reddit.
+"""

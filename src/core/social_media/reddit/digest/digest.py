@@ -24,7 +24,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
-from core.social_media.reddit import error_log
+from core.sources import error_log
 from core.social_media.reddit.digest import store
 from core.social_media.reddit.digest.errors import LLMError, LLMFatal
 from core.social_media.reddit.digest.store import Digest, Insight, SourcePost

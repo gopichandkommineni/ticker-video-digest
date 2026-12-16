@@ -29,7 +29,7 @@ Read `docs/README.md` first — it indexes everything. The structure is:
 
 `./run` at the repo root wraps the common commands (`setup`, `dashboard`,
 `test`, `check`, `market`, `digest`, `threads`, `refresh`, `clean`,
-`subreddits`, `reddit-brief`, `substack`). Prefer
+`subreddits`, `reddit`, `reddit-brief`, `substack`). Prefer
 teaching it over raw commands in user-facing docs.
 
 ## Subsystems
@@ -40,8 +40,11 @@ All importable code lives under `src/` in four packages:
   Streamlit dashboard: data layer, SQLite repository, daily signals, and UI.
   Entrypoints are `app.py` and `pages/` at the repo root.
 - **`core`** (`src/core/`) — shared substrate imported by both the dashboard
-  and the YouTube feature: `models`, `config`, `cache`, and the `market/` +
-  `social_media/` data sources (Reddit, Substack, X).
+  and the YouTube feature: `models`, `config`, `cache`, the `market/` +
+  `social_media/` data sources (Reddit stock tools, Substack, X), and
+  `sources/` — the ingestion layer: pull any topic from a social source,
+  normalized (Reddit so far: `sources/reddit/`, `./run reddit`; see
+  `docs/specs/reddit-topics-v2.md`).
 - **`ticker_digest`** (`src/ticker_digest/`) — the **YouTube insight threads**
   feature (`sources`, `quality`, `youtube_client`, `transcripts`, `analyzer`,
   `novelty`, `thread`, `store`, `pipeline`, and the `ticker`/`threads` CLI
@@ -85,13 +88,13 @@ Non-package trees: **`research/`** (one-off probes + committed run outputs),
   `data/substack.db` (Substack newsletter posts),
   `data/digests.db` (YouTube threads,
   git-ignored), plus transcript/metadata caching
-- praw / tweepy — social scrapers
+- tweepy — X scraper; Reddit is read through the Arctic Shift archive (plain HTTPS)
 - pytest — tests
 
 ## File layout
 ```
 src/casino_dashboard/   # live dashboard: data/ db/ jobs/ signals/ ui/ models.py universe.py
-src/core/               # shared: models.py config.py cache.py market/ social_media/
+src/core/               # shared: models.py config.py cache.py market/ social_media/ sources/
 src/ticker_digest/      # YouTube insight threads: sources quality novelty thread store pipeline cli
 src/fintwit/            # tweet ingestion: orchestration/ storage/ tweet_sources/
 app.py                  # Streamlit dashboard entrypoint (root)
@@ -102,7 +105,7 @@ scripts/                # operational + one-time migration scripts
 research/               # one-off probes + committed run outputs
 docs/                   # start-here/ runbooks/ specs/ research/ archive/
 tests/                  # pytest suite (mirrors the packages above)
-run                     # task runner: ./run setup|dashboard|test|check|market|digest|threads|refresh|clean|subreddits|reddit-brief|substack
+run                     # task runner: ./run setup|dashboard|test|check|market|digest|threads|refresh|clean|subreddits|reddit|reddit-brief|substack
 .env.example            # every supported env var, documented
 pyproject.toml
 README.md

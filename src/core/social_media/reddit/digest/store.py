@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from core.social_media.reddit.ingest import db
+from core.sources.reddit import store as db
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS digests (

@@ -8,8 +8,6 @@ from core.social_media.reddit.apewisdom_client import (
     fetch_apewisdom_universe,
     filter_to_universe,
 )
-from core.social_media.reddit.resolver.store import load_subreddit_map
-from casino_dashboard.jobs.reddit_pull import pull_reddit_for_tickers
 from casino_dashboard.data.congress_legislators_fetcher import fetch_committee_membership
 from casino_dashboard.data.congress_trades_fetcher import fetch_recent_congress_trades
 from casino_dashboard.data.deal_log_loader import load_deal_log_from_yaml
@@ -93,9 +91,6 @@ def main(db_path: Path = _DEFAULT_DB) -> None:
 
         logger.info("Fetching ApeWisdom social mentions …")
         today = date.today()
-        # Tickers ApeWisdom reports as being discussed, most-mentioned first.
-        # Used to focus the bounded per-post Reddit fetch on names that matter.
-        reddit_priority: list[str] = []
         try:
             all_mentions = fetch_apewisdom_universe("all-stocks")
             universe_mentions = filter_to_universe(all_mentions, set(all_tickers))
@@ -110,9 +105,6 @@ def main(db_path: Path = _DEFAULT_DB) -> None:
                     upvote_sum=m.upvotes,
                     db_path=db_path,
                 )
-            reddit_priority = [
-                m.ticker for m in sorted(universe_mentions, key=lambda x: x.mentions, reverse=True)
-            ]
             logger.info("Saved %d social mentions from ApeWisdom", len(universe_mentions))
             logger.info("Skipped %d tickers not in ApeWisdom data", skipped)
             stages.append(("Social mentions", f"✓ {len(universe_mentions)} saved"))
@@ -128,19 +120,6 @@ def main(db_path: Path = _DEFAULT_DB) -> None:
         except Exception as exc:
             logger.error("ApeWisdom per-subreddit fetch failed (continuing): %s", exc)
             stages.append(("Social mentions (per-subreddit)", f"✗ failed — {exc}"))
-
-        logger.info("Fetching Reddit posts …")
-        try:
-            posts_saved, tickers_covered = _refresh_reddit_posts(
-                all_tickers, reddit_priority, today, db_path
-            )
-            logger.info("Saved %d Reddit posts across %d tickers", posts_saved, tickers_covered)
-            stages.append(
-                ("Reddit posts", f"✓ {posts_saved} posts · {tickers_covered} tickers")
-            )
-        except Exception as exc:
-            logger.error("Reddit posts fetch failed (continuing): %s", exc)
-            stages.append(("Reddit posts", f"✗ failed — {exc}"))
 
         logger.info("Fetching ticker metadata …")
         try:
@@ -417,65 +396,6 @@ def _refresh_apewisdom_by_subreddit(
             )
             saved += 1
     return saved, len(filters)
-
-
-def _select_reddit_tickers(
-    all_tickers: list[str],
-    priority: list[str],
-    max_tickers: int,
-) -> list[str]:
-    """Pick which tickers to pull full Reddit posts for, capped at *max_tickers*.
-
-    Priority tickers (those ApeWisdom flagged as discussed, most-mentioned first)
-    come first; the rest of the universe fills any remaining slots in stable
-    order. Bounding keeps the polite public-JSON fetch (5 subreddits/ticker) from
-    ballooning into hundreds of requests and tripping Reddit's rate limits.
-    """
-    ordered: list[str] = []
-    seen: set[str] = set()
-    universe = set(all_tickers)
-    for t in priority:
-        if t in universe and t not in seen:
-            ordered.append(t)
-            seen.add(t)
-    for t in all_tickers:
-        if t not in seen:
-            ordered.append(t)
-            seen.add(t)
-    return ordered[:max_tickers]
-
-
-def _refresh_reddit_posts(
-    all_tickers: list[str],
-    priority: list[str],
-    today: date,
-    db_path: Path,
-) -> tuple[int, int]:
-    """Pull individual Reddit posts for a bounded set of tickers and persist them.
-
-    Uses RedditScraper (PRAW when REDDIT_CLIENT_ID/SECRET are set, else the
-    public JSON API — no credentials required). For each ticker it stores every
-    post in the reddit_posts table and writes a per-subreddit aggregate row into
-    social_mentions (source='reddit', subreddit=<name>) for future breakdowns.
-    Those aggregate rows carry a non-empty subreddit, so they are invisible to
-    the existing ApeWisdom queries that filter on subreddit=''.
-
-    Returns (total_posts_saved, tickers_covered).
-
-    Bound the fetch with REDDIT_POSTS_MAX_TICKERS (default 25). Set it to 0 to
-    skip the stage entirely.
-    """
-    max_tickers = int(os.environ.get("REDDIT_POSTS_MAX_TICKERS", "25"))
-    if max_tickers <= 0:
-        logger.info("REDDIT_POSTS_MAX_TICKERS=%d — skipping Reddit posts stage", max_tickers)
-        return 0, 0
-    per_ticker = int(os.environ.get("REDDIT_POSTS_PER_TICKER", "25"))
-
-    targets = _select_reddit_tickers(all_tickers, priority, max_tickers)
-    subreddit_map = load_subreddit_map()
-    return pull_reddit_for_tickers(
-        targets, today, db_path, subreddit_map=subreddit_map, per_ticker=per_ticker
-    )
 
 
 def _refresh_congress(db_path: Path) -> None:

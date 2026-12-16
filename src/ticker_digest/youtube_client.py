@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-from core.config import AMBIGUOUS_TICKER_LENGTH, YOUTUBE_API_KEY
+from core.config import AMBIGUOUS_TICKER_LENGTH, require_youtube_key
 from core.models import ChannelInfo, VideoMetadata
 from ticker_digest.quality import passes_quality_filters
 
@@ -73,7 +73,7 @@ _MAX_IDS_PER_CALL = 50
 
 
 def _client():
-    return build("youtube", "v3", developerKey=YOUTUBE_API_KEY)
+    return build("youtube", "v3", developerKey=require_youtube_key())
 
 
 def _parse_iso8601_duration(duration: str) -> int:

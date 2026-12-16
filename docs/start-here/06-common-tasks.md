@@ -133,6 +133,55 @@ back**. Add or remove them with the Subreddits page as above.
 
 ---
 
+## Research any topic on Reddit *(a command)*
+
+Want to know what people are saying about something that isn't a stock? Say
+Neutron is built from carbon composites, and you want to read up on those.
+
+**1. Find where it's discussed.** This changes nothing:
+
+```bash
+./run reddit find "carbon fiber" "carbon composite" --seed RKLB
+```
+
+You get a table of communities with a verdict for each: **focused** (it's
+about the topic), **discusses** (it comes up there among much else), **weak**,
+or **excluded**. Below it is a suggested `pull` command.
+
+**2. Pull the posts and comments.** For example, a year of them:
+
+```bash
+./run reddit pull --name carbon-composites --terms "carbon fiber,carbon composite" \
+    --in Composites,CarbonFiber,RKLB --days 365 --export carbon.md
+```
+
+It takes a few minutes. It prints the subreddits it read and the top posts,
+then writes `carbon.md`: the top 10 posts, each followed by its top comments,
+ready to read or to hand to an AI for analysis. The posts are saved in a
+**throwaway** local file (`data/local-reddit.db`), never the real data.
+
+`⚠️ partial` in the result means the archive wouldn't give up part of a
+community (it says which months). Everything it could read is there.
+
+**3. Keep following it (optional).** To have the daily robot collect it every
+day:
+
+```bash
+./run reddit add carbon-composites --terms "carbon fiber,carbon composite" \
+    --in Composites,CarbonFiber,RKLB --follow
+```
+
+That edits `config/reddit_topics.yaml`. Commit that file, and from the next
+daily run on, the topic's posts collect in the real `data/reddit.db`.
+
+**No terminal?** On GitHub: **Actions** → **Reddit — Pull a Topic** → **Run
+workflow**. Type the topic name and terms; the result is a download on the
+run's page.
+
+More in the [Reddit runbook](../runbooks/reddit-local-runbook.md#2-pull-a-topic--the-research-loop).
+
+---
+
 ## Follow a Substack newsletter *(an edit)*
 
 Every day the robots search Substack for each stock and show what they find on

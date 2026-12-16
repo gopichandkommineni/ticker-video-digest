@@ -1,4 +1,4 @@
-"""Why outside calls failed — the Reddit pipeline's error log.
+"""Why outside calls failed — the shared error log of the content sources.
 
 Every failed call to an outside service is recorded here with the service's own
 reason, not just a status code: the Reddit archive (Arctic Shift) refusing a
@@ -17,7 +17,7 @@ import json
 import logging
 import os
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -41,7 +41,7 @@ _recent: list[ErrorRecord] = []
 def record(source: str, status: int, reason: str, **context: object) -> ErrorRecord:
     """Note a failed call. Context values are stringified; None values dropped."""
     rec = ErrorRecord(
-        at=datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
+        at=datetime.now(tz=UTC).isoformat(timespec="seconds"),
         source=source, status=status, reason=(reason or "").strip()[:300],
         context={k: str(v)[:200] for k, v in context.items() if v is not None and v != ""},
     )

@@ -1,0 +1,138 @@
+name: Reddit — Pull a Topic
+
+# Pull Reddit posts (and their top comments) about any topic, once — a stock,
+# a product, a technology, a person. Run it from the Actions tab.
+#
+#   topic     a name from config/reddit_topics.yaml, OR a new name for the
+#             ad-hoc topic described by the inputs below
+#   terms     words/phrases that mark a post as on-topic
+#   in        subreddits where a post must mention a term
+#   own       subreddits where every post counts (a community about the topic)
+#
+# The run's Summary tab shows what was read and the top posts; the full export
+# (top posts with their comments, Markdown + JSON) is uploaded as the
+# "reddit-pull" artifact — that is what the analysis step reads.
+#
+# save = false (default): nothing is written to the repository.
+# save = true: the posts go into data/reddit.db and that file is committed, so
+#   the topic's posts stay for later exports (a named topic's posts are never
+#   pruned). To pull a topic every day instead, set `follow: true` on it in
+#   config/reddit_topics.yaml — the daily job (reddit_ingest.yml) picks it up.
+#
+# Source: Arctic Shift, a public Reddit archive. No credentials needed.
+# See docs/specs/reddit-topics-v2.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Topic name (from config/reddit_topics.yaml, or a new name for the inputs below)"
+        required: true
+        default: "carbon-composites"
+      terms:
+        description: "Ad hoc: terms, comma-separated (blank = use the config topic)"
+        required: false
+        default: ""
+      in:
+        description: "Ad hoc: subreddits where posts must mention a term, comma-separated"
+        required: false
+        default: ""
+      own:
+        description: "Ad hoc: subreddits where every post counts, comma-separated"
+        required: false
+        default: ""
+      days:
+        description: "How far back to read, in days"
+        required: false
+        default: "90"
+      top:
+        description: "Posts in the export"
+        required: false
+        default: "25"
+      comments:
+        description: "Top comments per post in the export"
+        required: false
+        default: "10"
+      save:
+        description: "Save into data/reddit.db and commit it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# Only a saving run writes the database: it queues behind the other writers.
+# A read-only run gets its own group and never waits for them.
+concurrency:
+  group: ${{ github.event.inputs.save == 'true' && 'db-writer' || format('reddit-pull-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    env:
+      # Inputs go through env, never into the script text, so a term with
+      # quotes or $ can't break (or inject into) the shell command.
+      TOPIC: ${{ github.event.inputs.topic }}
+      TERMS: ${{ github.event.inputs.terms }}
+      IN_SUBS: ${{ github.event.inputs.in }}
+      OWN_SUBS: ${{ github.event.inputs.own }}
+      DAYS: ${{ github.event.inputs.days }}
+      TOP: ${{ github.event.inputs.top }}
+      COMMENTS: ${{ github.event.inputs.comments }}
+      SAVE: ${{ github.event.inputs.save }}
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install project
+        run: pip install -e ".[dev]"
+
+      - name: Pull
+        run: |
+          if [ "$SAVE" != "true" ]; then
+            export REDDIT_DB_PATH="$RUNNER_TEMP/reddit.db"
+            [ -f data/reddit.db ] && cp data/reddit.db "$REDDIT_DB_PATH"
+          fi
+          args=(pull "$TOPIC" --days "$DAYS" --top "$TOP" --comments "$COMMENTS"
+                --comments-on "$TOP" --export out/reddit-pull.md)
+          [ -n "$TERMS" ]    && args+=(--terms "$TERMS")
+          [ -n "$IN_SUBS" ]  && args+=(--in "$IN_SUBS")
+          [ -n "$OWN_SUBS" ] && args+=(--own "$OWN_SUBS")
+          set +e
+          python -m core.sources.reddit "${args[@]}" | tee out.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          cat out.txt >> "$GITHUB_STEP_SUMMARY"
+          python -m core.sources.reddit export "$TOPIC" --days "$DAYS" --top "$TOP" \
+            --comments "$COMMENTS" --out out/reddit-pull.json || true
+          exit $code
+
+      - name: Upload export
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reddit-pull
+          path: out/
+          if-no-files-found: ignore
+
+      - name: Commit data/reddit.db
+        if: always() && env.SAVE == 'true'
+        run: |
+          test -f data/reddit.db || { echo "data/reddit.db not present — nothing to commit"; exit 0; }
+          git config user.name  "reddit-pull-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -- data/reddit.db
+          git diff --cached --quiet && echo "No changes to commit" && exit 0
+          git commit -m "Reddit pull ($TOPIC): $(date -u +%Y-%m-%dT%H:%M)Z"
+          git pull --rebase origin main
+          git push origin HEAD:main

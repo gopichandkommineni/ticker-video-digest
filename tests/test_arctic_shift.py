@@ -7,9 +7,7 @@ import time
 import pytest
 from unittest.mock import MagicMock, patch
 
-from core.social_media.base import SocialSignals
 from core.social_media.reddit import arctic_shift_client as arctic
-from core.social_media.reddit.arctic_shift_client import ArcticShiftScraper, _to_post
 
 
 def _resp(status=200, payload=None):
@@ -31,17 +29,6 @@ def _post(pid, sub, score, ncomments, age_days=1, title="RKLB DD"):
 
 # --- low-level parsing -----------------------------------------------------
 
-def test_to_post_maps_fields():
-    p = _to_post(_post("a1", "wallstreetbets", 400, 30), "RKLB")
-    assert p.post_id == "a1" and p.score == 400 and p.comment_count == 30
-    assert p.subreddit == "wallstreetbets" and p.ticker == "RKLB"
-    assert "reddit.com/r/wallstreetbets" in p.url
-
-
-def test_to_post_rejects_missing_fields():
-    assert _to_post({"subreddit": "x"}, "RKLB") is None  # no id/created
-
-
 def test_get_tolerates_bare_list_and_dict():
     with patch("core.social_media.reddit.arctic_shift_client.requests.get",
                return_value=_resp(payload=[{"id": "x"}])):
@@ -49,38 +36,6 @@ def test_get_tolerates_bare_list_and_dict():
     with patch("core.social_media.reddit.arctic_shift_client.requests.get",
                return_value=_resp(payload={"data": [{"id": "y"}]})):
         assert arctic._get("http://u", {}) == [{"id": "y"}]
-
-
-# --- scraper ---------------------------------------------------------------
-
-def test_search_ticker_pulls_and_dedupes():
-    scraper = ArcticShiftScraper(subreddits=["wallstreetbets", "stocks"])
-    # Same post id returned from both subs -> deduped to one.
-    payload = {"data": [_post("dup", "wallstreetbets", 100, 5),
-                        _post("p2", "wallstreetbets", 50, 2)]}
-    with patch("core.social_media.reddit.arctic_shift_client.requests.get",
-               return_value=_resp(payload=payload)):
-        result = scraper.search_ticker("RKLB", max_posts=10)
-    assert isinstance(result, SocialSignals)
-    assert sorted(p.post_id for p in result.posts) == ["dup", "p2"]
-
-
-def test_search_ticker_empty_on_error():
-    scraper = ArcticShiftScraper(subreddits=["stocks"])
-    with patch("core.social_media.reddit.arctic_shift_client.requests.get",
-               side_effect=Exception("down")):
-        result = scraper.search_ticker("RKLB")
-    assert result.posts == []
-
-
-def test_verify_auth():
-    scraper = ArcticShiftScraper()
-    with patch("core.social_media.reddit.arctic_shift_client.requests.get", return_value=_resp(200)):
-        ok, _ = scraper.verify_auth()
-    assert ok is True
-    with patch("core.social_media.reddit.arctic_shift_client.requests.get", return_value=_resp(503)):
-        ok, _ = scraper.verify_auth()
-    assert ok is False
 
 
 def test_search_subreddits_uses_prefix_not_query():

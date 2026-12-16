@@ -13,7 +13,8 @@ from this repository** — that's what makes it safe for everyone to depend on.
 | `cache.py` | Saves slow answers to disk so they aren't fetched twice |
 | `models.py` | Data shapes shared across packages (Pydantic models) |
 | `market/` | Market-wide indicators and the Reality Score |
-| `social_media/` | Reddit, Substack and X clients |
+| `sources/` | **The ingestion layer**: pull content about any topic from a social source, normalized. Reddit so far — see [`sources/README.md`](sources/README.md) |
+| `social_media/` | Reddit stock tools (subreddit map, discovery, digest), Substack and X clients |
 
 ## `market/` — the Market Reality Check
 
@@ -43,19 +44,18 @@ works on market data alone.
 The Claude thesis is cached by a hash of the indicator snapshot, so reloading
 the page costs nothing until the underlying numbers change.
 
-## `social_media/` — Reddit, Substack and X
+## `social_media/` — Reddit stock tools, Substack and X
+
+Pulling Reddit posts and comments lives in [`sources/reddit/`](sources/reddit/README.md);
+what stays here is built around stocks: the subreddit map, discovery, the digest.
 
 | File | Does |
 |---|---|
 | `reddit/apewisdom_client.py` | Mention counts per stock. Free, no key. The main source. |
-| `reddit/arctic_shift_client.py` | Community archive of actual posts. Free, no key. **Default backend.** |
-| `reddit/apify_client.py` | Paid managed scraper. Alternative backend. |
+| `reddit/arctic_shift_client.py` | Subreddit-metadata and search calls to the Arctic Shift archive that the resolver, catalog and discovery tools use. Free, no key. |
+| `reddit/apify_client.py` | Paid managed scraper. Kept, but not wired into anything. |
 | `reddit/resolver/` | **Which subreddits belong to which stock.** Two inputs: a company name (searched with `subreddit_match`, you pick the results) or a subreddit name (filed under the stock it belongs to, else the general list). Owns `config/ticker_subreddits.yaml`. |
-| `reddit/ingest/` | **Daily collection into `data/reddit.db`.** For each stock: its subreddits' posts plus a ticker/company search, top comments on busy posts, score history, automatic trimming. |
 | `reddit/digest/` | **Daily per-stock brief** of what Reddit is saying, with insights linked to their posts. Claude Code CLI on a Claude subscription (`claude_cli.py`) or Gemini free tier (`gemini.py`); writes `digests`/`insights` into `reddit.db`. |
-| `reddit/scrape.py` | Read every post in a subreddit, or search by keyword (whole-word matched), ranked, optionally with top comments. A search the archive refuses is retried day by day, then by reading the subreddit's posts |
-| `reddit/error_log.py` | **Why outside calls failed**: every refused/failed archive or digest-LLM call with the service's own reason and what was asked; grouped into run reports, optionally appended to `REDDIT_ERROR_LOG` |
-| `reddit/client.py` | Direct Reddit API via `praw`. Mostly historical — see below. |
 | `substack/client.py` | Reads substack.com: search posts, look up a writer by @handle, list their posts, fetch a post's text. Undocumented endpoints, read defensively. Free, no key. |
 | `substack/matching.py` | Which stocks a post is really about (`$TICKER`, `(TICKER)`, the bare ticker unless it is an everyday word, the company name) |
 | `substack/db.py`, `substack/pipeline.py` | **Daily collection into `data/substack.db`**: a search per stock plus every post from the followed newsletters, texts, linking, trimming. See `docs/specs/substack-ingestion-v1.md` |
@@ -67,8 +67,8 @@ the page costs nothing until the underlying numbers change.
 | `x/client.py` | X/Twitter client |
 
 > ⚠️ **Reddit closed its public API in 2026** and put the rest behind
-> Cloudflare. Direct fetches are unreliable and new API apps are gated, so the
-> code routes through managed sources instead. Set `REDDIT_BACKEND` to choose.
+> Cloudflare. Everything here reads the Arctic Shift archive instead (free, no
+> key).
 > Read [docs/runbooks/reddit-local-runbook.md](../../docs/runbooks/reddit-local-runbook.md)
 > before changing anything here.
 

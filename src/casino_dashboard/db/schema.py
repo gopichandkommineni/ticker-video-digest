@@ -179,8 +179,10 @@ def init_db(db_path: Path = _DEFAULT_DB_PATH) -> None:
                 ON congress_trades(ticker, disclosure_date DESC);
         """)
         conn.executescript("""
-            -- Individual Reddit posts pulled by RedditScraper (public JSON API
-            -- or PRAW). Unlike social_mentions (aggregate counts), this stores
+            -- LEGACY, no longer written (2026-12): Reddit posts now live in
+            -- data/reddit.db (core.sources.reddit). Kept so existing rows stay
+            -- readable. Was: individual posts pulled by the daily refresh.
+            -- Unlike social_mentions (aggregate counts), this stored
             -- the post itself: title, body, score, comments — the raw material
             -- for future LLM extraction and richer momentum signals.
             -- Keyed on (post_id, ticker) because one post can surface under

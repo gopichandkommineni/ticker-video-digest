@@ -34,6 +34,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
+from core.sources.text import COMMON_WORD_TICKERS
 from pydantic import BaseModel, Field
 
 from core.social_media.reddit import arctic_shift_client as arctic
@@ -58,13 +59,7 @@ _MAX_PREFIX = 21          # Reddit caps subreddit names at 21 characters, and th
 # Tickers that are also everyday English words. For these a bare mention in a
 # description proves nothing — r/PathofExileTrades says "path" constantly — so
 # only the unambiguous $TICKER form counts as description evidence.
-_COMMON_WORD_TICKERS = frozenset({
-    "path", "poet", "coin", "hut", "net", "app", "cake", "eat", "open", "run",
-    "lite",   # r/Liteaccess is Lite Access Technologies (LTE.V), not Lumentum
-    "car", "all", "key", "gold", "cash", "play", "love", "fire", "real", "air",
-    "well", "fun", "live", "nice", "best", "free", "step", "form", "site",
-    "arm", "on", "it", "up", "so", "by", "we", "me", "go", "big", "new",
-})
+_COMMON_WORD_TICKERS = COMMON_WORD_TICKERS  # one list, shared — see core.sources.text
 
 # Finance vocabulary. Deliberately EXCLUDES "share"/"shares": "a community to
 # share and discuss news" is ordinary English, and counting it as finance

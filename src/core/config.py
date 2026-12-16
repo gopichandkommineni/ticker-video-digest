@@ -14,32 +14,34 @@ FRED_API_KEY: str = os.environ.get("FRED_API_KEY", "").strip()
 # ---------------------------------------------------------------------------
 # Social media credentials (all optional — scrapers degrade gracefully)
 # ---------------------------------------------------------------------------
-# Reddit: PRAW OAuth app credentials. Reddit now 403-blocks the unauthenticated
-# public JSON API for most IPs, so these are effectively required for Reddit to
-# return data. CLIENT_ID/SECRET alone -> read-only app-only OAuth; add
-# USERNAME/PASSWORD for a "script" app's full user (password) grant.
-REDDIT_CLIENT_ID: str = os.environ.get("REDDIT_CLIENT_ID", "").strip()
-REDDIT_CLIENT_SECRET: str = os.environ.get("REDDIT_CLIENT_SECRET", "").strip()
-REDDIT_USERNAME: str = os.environ.get("REDDIT_USERNAME", "").strip()
-REDDIT_PASSWORD: str = os.environ.get("REDDIT_PASSWORD", "").strip()
 # X (Twitter): API v2 bearer token for the recent-search endpoint.
 X_BEARER_TOKEN: str = os.environ.get("X_BEARER_TOKEN", "").strip()
 
-# Apify managed Reddit scraper (handles Cloudflare/anti-bot). When APIFY_TOKEN is
-# set, the Reddit pull uses Apify instead of the (now-blocked) direct JSON path.
+# Apify managed Reddit scraper (paid). Not wired into any pull today: kept as a
+# possible backend for a Reddit-wide keyword search, which the free archive
+# refuses. See core/social_media/reddit/apify_client.py.
 APIFY_TOKEN: str = os.environ.get("APIFY_TOKEN", "").strip()
 # Actor id in the API "username~actor-name" form. Override to use a different one.
 APIFY_REDDIT_ACTOR: str = os.environ.get("APIFY_REDDIT_ACTOR", "trudax~reddit-scraper").strip()
 
-# ANTHROPIC_API_KEY is deliberately *not* required at import. Two reasons: the
-# SDK resolves credentials from more places than this variable (an `ant auth
-# login` profile counts), and the YouTube digest can reach Claude through a
-# locally installed Claude Code CLI with no key at all. Features that truly
-# need a key call require_anthropic_key() instead.
-if not YOUTUBE_API_KEY:
+# No key is required at import: importing config (or anything that imports
+# it, such as the Reddit or Substack sources) must work with none set. A
+# feature that truly needs a key asks for it when it runs, through
+# require_youtube_key() / require_anthropic_key(). ANTHROPIC_API_KEY in
+# particular is often absent on purpose: the SDK resolves credentials from more
+# places than this variable (an `ant auth login` profile counts), and the
+# YouTube digest can reach Claude through a locally installed Claude Code CLI.
+
+
+def require_youtube_key(feature: str = "The YouTube digest") -> str:
+    """Return the YouTube Data API key, or explain what to do when there isn't one."""
+    if YOUTUBE_API_KEY:
+        return YOUTUBE_API_KEY
     raise EnvironmentError(
-        "YOUTUBE_API_KEY is not set. Add it to .env or the environment."
+        f"{feature} needs YOUTUBE_API_KEY, which is not set. "
+        "Add it to .env or the environment."
     )
+
 
 def require_anthropic_key(feature: str) -> str:
     """Return the API key, or explain what to do when there isn't one."""

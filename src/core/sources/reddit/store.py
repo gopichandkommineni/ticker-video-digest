@@ -1,26 +1,39 @@
-"""data/reddit.db — the Reddit ingestion store.
+"""data/reddit.db — where pulled Reddit content is kept.
 
 Tables (one row each):
-    runs          one ingestion run: window, counts, status, errors
+    runs          one daily run: window, counts, status, errors
+    topics        a topic that has been pulled: its spec, and whether it is kept
+                  forever or trimmed with the rolling rules
+    topic_pulls   one topic pulled once: its window, what was read, how it went
     posts         one Reddit post, latest known score/comment count
-    post_tickers  which stock a post was collected for, and how
-                  (via 'subreddit' feed or keyword 'search')
+    item_topics   which topic(s) a post was collected for, and how
+                  (every post of an own 'subreddit', or a term 'search' hit)
+    post_tickers  the same for stock topics, by ticker — what the digest reads
     post_scores   a post's score over time — a new row only when it changed
-    comments      top comments on notable posts, with their parent for threading
+    comments      top comments on chosen posts, with their parent for threading
 
-Posts are keyed by Reddit's id, so the same post seen by several runs (or for
-several stocks) is one row. Every write is an upsert: re-running is safe.
+Posts are keyed by Reddit's id, so a post seen by several runs or topics is
+one row. Every write is an upsert: re-running is safe.
 
-The file is committed to git by the daily workflow, like fintwit.db, so it is
-kept small on purpose — see `prune`.
+The file is committed to git by the daily workflow, so it is kept small on
+purpose — see `prune`. Posts of kept topics (anything you research or follow
+by name) are never pruned; only stock-topic posts age out.
+
+Schema versions (PRAGMA user_version):
+    0  posts/post_tickers/comments/runs (reddit-ingestion-v1)
+    1  + topics, item_topics, topic_pulls; item_topics backfilled from
+       post_tickers so stock topics keep their history (reddit-topics-v2)
 """
+import json
 import os
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-# This file is src/core/social_media/reddit/ingest/db.py; parents[5] is the repo.
-_REPO_DB = Path(__file__).resolve().parents[5] / "data" / "reddit.db"
+# This file is src/core/sources/reddit/store.py; parents[4] is the repository.
+_REPO_DB = Path(__file__).resolve().parents[4] / "data" / "reddit.db"
+
+SCHEMA_VERSION = 1
 
 
 def default_db_path() -> Path:
@@ -36,7 +49,7 @@ CREATE TABLE IF NOT EXISTS runs (
     finished_at     TEXT,
     status          TEXT NOT NULL DEFAULT 'running',   -- running | ok | partial | failed
     window_start    TEXT NOT NULL,
-    tickers         INTEGER NOT NULL DEFAULT 0,
+    tickers         INTEGER NOT NULL DEFAULT 0,         -- topics pulled (stocks + named)
     posts_new       INTEGER NOT NULL DEFAULT 0,
     posts_updated   INTEGER NOT NULL DEFAULT 0,
     comments_saved  INTEGER NOT NULL DEFAULT 0,
@@ -89,21 +102,71 @@ CREATE TABLE IF NOT EXISTS comments (
     fetched_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id);
+
+CREATE TABLE IF NOT EXISTS topics (
+    name        TEXT PRIMARY KEY,     -- 'carbon-composites', or '$RKLB' for a stock
+    label       TEXT NOT NULL DEFAULT '',
+    spec        TEXT NOT NULL,        -- the Topic as JSON, as last pulled
+    keep        INTEGER NOT NULL DEFAULT 1,   -- 1: never pruned; 0: rolling rules
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS item_topics (
+    post_id     TEXT NOT NULL,
+    topic       TEXT NOT NULL,
+    via         TEXT NOT NULL,        -- 'subreddit' | 'search'
+    matched     TEXT NOT NULL DEFAULT '',
+    first_seen  TEXT NOT NULL,
+    PRIMARY KEY (post_id, topic)
+);
+CREATE INDEX IF NOT EXISTS idx_item_topics_topic ON item_topics(topic);
+
+CREATE TABLE IF NOT EXISTS topic_pulls (
+    pull_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER,           -- the daily run, NULL for a one-off pull
+    topic           TEXT NOT NULL,
+    mode            TEXT NOT NULL,     -- 'once' | 'daily'
+    started_at      TEXT NOT NULL,
+    window_start    TEXT NOT NULL,
+    window_end      TEXT NOT NULL,
+    status          TEXT NOT NULL,     -- ok | partial | failed
+    posts_matched   INTEGER NOT NULL DEFAULT 0,
+    posts_new       INTEGER NOT NULL DEFAULT 0,
+    comments_saved  INTEGER NOT NULL DEFAULT 0,
+    notes           TEXT               -- newline-separated: what was incomplete, and why
+);
+CREATE INDEX IF NOT EXISTS idx_topic_pulls_topic ON topic_pulls(topic, started_at);
 """
 
 
 def connect(path: Path | None = None) -> sqlite3.Connection:
-    """Open (creating if needed) the Reddit store with its schema in place."""
+    """Open (creating if needed) the Reddit store, migrated to the current schema."""
     path = path or default_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
+    _migrate(conn)
     return conn
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version < 1:
+        # Stock topics keep their history: every post_tickers link becomes an
+        # item_topics link to the '$TICKER' topic.
+        conn.execute(
+            """INSERT OR IGNORE INTO item_topics (post_id, topic, via, matched, first_seen)
+               SELECT t.post_id, '$' || t.ticker, t.via, t.matched, p.first_seen
+               FROM post_tickers t JOIN posts p ON p.post_id = t.post_id"""
+        )
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.commit()
+
+
 def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+    return dt.astimezone(UTC).isoformat(timespec="seconds")
 
 
 # --- runs ---------------------------------------------------------------------
@@ -132,12 +195,60 @@ def finish_run(
 
 
 def last_good_run_start(conn: sqlite3.Connection) -> datetime | None:
-    """When the last run that got anything done (ok or partial) started."""
+    """When the last daily run that got anything done (ok or partial) started."""
     row = conn.execute(
         "SELECT started_at FROM runs WHERE status IN ('ok', 'partial') "
         "ORDER BY run_id DESC LIMIT 1"
     ).fetchone()
     return datetime.fromisoformat(row["started_at"]) if row else None
+
+
+# --- topics -------------------------------------------------------------------
+
+def save_topic(conn: sqlite3.Connection, name: str, label: str, spec: dict, keep: bool,
+               now: datetime) -> None:
+    """Record a topic as pulled. A topic once kept stays kept."""
+    conn.execute(
+        """INSERT INTO topics (name, label, spec, keep, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(name) DO UPDATE SET label=excluded.label, spec=excluded.spec,
+               keep=MAX(topics.keep, excluded.keep), updated_at=excluded.updated_at""",
+        (name, label, json.dumps(spec, sort_keys=True), int(keep), iso(now), iso(now)),
+    )
+
+
+def stored_topics(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every topic pulled so far, with its post count and last pull."""
+    return conn.execute(
+        """SELECT t.name, t.label, t.keep, t.updated_at,
+                  (SELECT COUNT(*) FROM item_topics i WHERE i.topic = t.name) AS posts,
+                  (SELECT MAX(started_at) FROM topic_pulls p WHERE p.topic = t.name) AS last_pull
+           FROM topics t ORDER BY t.name"""
+    ).fetchall()
+
+
+def last_good_pull_start(conn: sqlite3.Connection, topic: str) -> datetime | None:
+    """When the topic's last pull that got anything done started."""
+    row = conn.execute(
+        "SELECT started_at FROM topic_pulls WHERE topic=? AND status IN ('ok', 'partial') "
+        "ORDER BY pull_id DESC LIMIT 1", (topic,),
+    ).fetchone()
+    return datetime.fromisoformat(row["started_at"]) if row else None
+
+
+def record_pull(
+    conn: sqlite3.Connection, *, run_id: int | None, topic: str, mode: str,
+    started_at: datetime, window_start: datetime, window_end: datetime, status: str,
+    posts_matched: int, posts_new: int, comments_saved: int, notes: list[str],
+) -> int:
+    cur = conn.execute(
+        """INSERT INTO topic_pulls (run_id, topic, mode, started_at, window_start, window_end,
+               status, posts_matched, posts_new, comments_saved, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (run_id, topic, mode, iso(started_at), iso(window_start), iso(window_end), status,
+         posts_matched, posts_new, comments_saved, "\n".join(notes) or None),
+    )
+    return int(cur.lastrowid)
 
 
 # --- posts --------------------------------------------------------------------
@@ -183,9 +294,24 @@ def upsert_post(
     return existing is None
 
 
+def link_topic(conn: sqlite3.Connection, post_id: str, topic: str, via: str, matched: str,
+               now: datetime) -> None:
+    """Record that *post_id* was collected for *topic*. A subreddit link wins
+    over a search link (it is the stronger evidence)."""
+    conn.execute(
+        """INSERT INTO item_topics (post_id, topic, via, matched, first_seen)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(post_id, topic) DO UPDATE SET
+               via=CASE WHEN item_topics.via='subreddit' THEN 'subreddit' ELSE excluded.via END,
+               matched=CASE WHEN item_topics.via='subreddit' THEN item_topics.matched
+                            ELSE excluded.matched END""",
+        (post_id, topic, via, matched, iso(now)),
+    )
+
+
 def link_ticker(conn: sqlite3.Connection, post_id: str, ticker: str, via: str, matched: str) -> None:
-    """Record that *post_id* was collected for *ticker*. A subreddit-feed link
-    wins over a search link (it is the stronger evidence)."""
+    """Record that *post_id* was collected for the stock *ticker* (what the
+    digest reads). A subreddit-feed link wins over a search link."""
     conn.execute(
         """INSERT INTO post_tickers (post_id, ticker, via, matched) VALUES (?, ?, ?, ?)
            ON CONFLICT(post_id, ticker) DO UPDATE SET
@@ -195,6 +321,34 @@ def link_ticker(conn: sqlite3.Connection, post_id: str, ticker: str, via: str, m
         (post_id, ticker, via, matched),
     )
 
+
+def topic_posts(
+    conn: sqlite3.Connection, topic: str, *, since: datetime | None = None,
+    until: datetime | None = None,
+) -> list[sqlite3.Row]:
+    """A topic's posts (with how each matched), newest first."""
+    sql = ["""SELECT p.*, i.via, i.matched FROM posts p
+              JOIN item_topics i ON i.post_id = p.post_id WHERE i.topic = ?"""]
+    args: list = [topic]
+    if since is not None:
+        sql.append("AND p.created_at >= ?")
+        args.append(iso(since))
+    if until is not None:
+        sql.append("AND p.created_at < ?")
+        args.append(iso(until))
+    sql.append("ORDER BY p.created_at DESC")
+    return conn.execute(" ".join(sql), args).fetchall()
+
+
+def post_comments(conn: sqlite3.Connection, post_id: str, limit: int | None = None) -> list[sqlite3.Row]:
+    """A post's stored comments, highest score first."""
+    sql = "SELECT * FROM comments WHERE post_id=? ORDER BY score DESC, created_at"
+    if limit is not None:
+        sql += f" LIMIT {int(limit)}"
+    return conn.execute(sql, (post_id,)).fetchall()
+
+
+# --- comments -------------------------------------------------------------------
 
 def posts_needing_comments(
     conn: sqlite3.Connection, *, now: datetime, min_score: int, min_comments: int,
@@ -218,6 +372,20 @@ def posts_needing_comments(
         (min_score, min_comments, fresh_after, stale_before, limit),
     ).fetchall()
     return [r["post_id"] for r in rows]
+
+
+def comments_due(conn: sqlite3.Connection, post_id: str, *, now: datetime, fresh_days: int,
+                 refetch_hours: int) -> bool:
+    """Should this post's comments be (re)fetched? Never fetched, or young and stale."""
+    row = conn.execute("SELECT created_at, comments_fetched_at FROM posts WHERE post_id=?",
+                       (post_id,)).fetchone()
+    if row is None:
+        return False
+    if row["comments_fetched_at"] is None:
+        return True
+    young = row["created_at"] >= iso(now - timedelta(days=fresh_days))
+    stale = row["comments_fetched_at"] < iso(now - timedelta(hours=refetch_hours))
+    return young and stale
 
 
 def save_comments(
@@ -251,19 +419,23 @@ def prune(
     - Quiet posts (score < quiet_score AND comments < quiet_comments) older than
       *quiet_days* — by then the archive has filled in their real score, so
       "quiet" is a verdict, not a symptom of the archive's lag.
+    Never a post of a kept topic (anything researched or followed by name).
     Their links, score history and comments go with them.
     """
     old = iso(now - timedelta(days=keep_days))
     quiet = iso(now - timedelta(days=quiet_days))
     doomed = [r["post_id"] for r in conn.execute(
         """SELECT post_id FROM posts
-           WHERE created_at < ?
-              OR (created_at < ? AND score < ? AND num_comments < ?)""",
+           WHERE (created_at < ?
+                  OR (created_at < ? AND score < ? AND num_comments < ?))
+             AND post_id NOT IN (
+                 SELECT i.post_id FROM item_topics i JOIN topics t ON t.name = i.topic
+                 WHERE t.keep = 1)""",
         (old, quiet, quiet_score, quiet_comments),
     )]
     for chunk in (doomed[i:i + 500] for i in range(0, len(doomed), 500)):
         marks = ",".join("?" * len(chunk))
-        for table in ("comments", "post_scores", "post_tickers", "posts"):
+        for table in ("comments", "post_scores", "post_tickers", "item_topics", "posts"):
             conn.execute(f"DELETE FROM {table} WHERE post_id IN ({marks})", chunk)
     conn.commit()
     return len(doomed)
