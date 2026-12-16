@@ -16,7 +16,7 @@
 | File | Size | Holds | Written by | Committed? |
 |---|---|---|---|---|
 | `snapshots.db` | ~20 MB | The dashboard's data | `daily_refresh.yml`, 4× every weekday | **Yes** |
-| `fintwit.db` | ~36 MB | The tweet archive | `fintwit-daily.yml`, nightly | **Yes** |
+| `fintwit.db` | **not present** — emptied 2026-12-16 | The tweet archive | `fintwit-daily.yml`, nightly (currently paused) | **Yes** |
 | `reddit.db` | small (kept small on purpose) | Reddit posts + top comments per stock | `reddit_ingest.yml`, daily | **Yes** |
 | `substack.db` | small (kept small on purpose) | Substack newsletter posts per stock | `substack_ingest.yml`, daily | **Yes** |
 | `digests.db` | small | Your YouTube digest history | `./run digest RKLB`, when you run it | No — git-ignored |

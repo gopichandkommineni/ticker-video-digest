@@ -7,7 +7,13 @@ on X ("FinTwit") and stores them in `data/fintwit.db`.
 jobs, its own entry points. The dashboard doesn't read it. You can ignore this
 whole folder while working on the dashboard, and vice versa.
 
-Status: live and running, but nothing consumes the archive yet. It's being
+Status: **emptied on 2026-12-16** — `data/fintwit.db` (53,377 tweets from 30
+accounts, collected 2026-01-01 → 2026-08-01, plus the list of those accounts)
+was deleted, and the nightly job has been paused since 2026-08-01. The old
+file stays in git history. The next run of any tweet job recreates an empty
+database; accounts have to be added again (a backfill adds them).
+
+Before that: live and running, but nothing consumes the archive yet. It's being
 built up so a future feature has history to work with.
 
 ---
@@ -96,7 +102,7 @@ write git-tracked databases at the same time.
 
 ## Things to know before you touch it
 
-- `data/fintwit.db` is **~36 MB and committed to git**, like the dashboard's
+- `data/fintwit.db` is **committed to git** (when present), like the dashboard's
   database. Never commit a locally-modified copy.
 - It once outgrew GitHub's 100 MB file limit and had to be shrunk
   (`scripts/shrink_fintwit_db.py`). Keep an eye on the size.

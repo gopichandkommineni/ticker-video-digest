@@ -87,7 +87,7 @@ file; nothing to install or run.
 | File | Holds |
 |---|---|
 | `snapshots.db` | The dashboard's data: prices, signals, social mentions, congress trades. ~20 MB. |
-| `fintwit.db` | The separate tweet archive. ~36 MB. |
+| `fintwit.db` | The separate tweet archive. Emptied on 2026-12-16, so not there until a tweet job runs again. |
 | `reddit.db` | Reddit posts and top comments per stock, collected daily. Kept small. |
 | `substack.db` | Substack newsletter posts per stock, collected daily. Kept small. |
 
