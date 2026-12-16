@@ -39,35 +39,28 @@ class FakeArchive:
                  loose_comments: list[dict] | None = None) -> None:
         self.data = list(posts or [])
         self.comment_data = comments or {}       # post id → its comment thread
-        self.loose = list(loose_comments or [])  # more comments, only found by comment_search
+        self.loose = list(loose_comments or [])  # comments not under a known thread (a user's)
         self.subs = subreddits or []
-        self.refuse_search: set[str] = set()     # subreddits whose text search always fails
         self.refuse_listing: set[str] = set()    # subreddits that cannot be listed at all
         self.cut_short: set[str] = set()         # listings that stop halfway, unless retried slowly
-        self.refuse_comment_search: set[str] = set()
-        self.comment_span_days: float | None = None  # comment searches longer than this time out
         self.log: list[dict] = []                # every posts() call, for assertions
         self.calls = 0
 
-    def posts(self, *, subreddit=None, author=None, query=None, after=None, before=None,
+    def posts(self, *, subreddit=None, author=None, after=None, before=None,
               max_items=500, retry_delays=None) -> PagedRead:
         self.calls += 1
-        self.log.append({"subreddit": subreddit, "author": author, "query": query,
+        self.log.append({"subreddit": subreddit, "author": author,
                          "after": after, "before": before, "max_items": max_items})
         key = (subreddit or "").lower()
-        if query and key in self.refuse_search:
+        if key in self.refuse_listing:
             return PagedRead(status=422, error="Timeout. Maybe slow down a bit")
-        if not query and key in self.refuse_listing:
-            return PagedRead(status=422, error="Timeout. Maybe slow down a bit")
-        cut = not query and key in self.cut_short and retry_delays is None
+        cut = key in self.cut_short and retry_delays is None
         rows = []
         for p in self.data:
             ts = created(p)
             if subreddit and p["subreddit"].lower() != key:
                 continue
             if author and p["author"] != author:
-                continue
-            if query and query.lower() not in f"{p['title']} {p['selftext']}".lower():
                 continue
             if after and ts < after:
                 continue
@@ -89,29 +82,13 @@ class FakeArchive:
         want = {i.removeprefix("t3_") for i in ids}
         return ArchiveResponse(status=200, items=[p for p in self.data if p["id"] in want])
 
-    def comment_search(self, *, subreddit=None, author=None, body=None, after=None,
-                       before=None, max_items=1000, retry_delays=None) -> PagedRead:
+    def user_comments(self, author, *, after=None, before=None, max_items=1000,
+                      retry_delays=None) -> PagedRead:
         self.calls += 1
-        self.log.append({"comments": True, "subreddit": subreddit, "author": author,
-                         "body": body, "after": after, "before": before})
-        if subreddit and subreddit.lower() in self.refuse_comment_search:
-            return PagedRead(status=422, error="Timeout. Maybe slow down a bit")
-        if (self.comment_span_days and after and before
-                and (before - after).total_seconds() > self.comment_span_days * 86400):
-            return PagedRead(status=422, error="Timeout. Maybe slow down a bit")
+        self.log.append({"comments": True, "author": author, "after": after, "before": before})
         pool = self.loose + [c for thread in self.comment_data.values() for c in thread]
-        rows = []
-        for c in pool:
-            ts = created(c)
-            if subreddit and c.get("subreddit", "").lower() != subreddit.lower():
-                continue
-            if author and c["author"] != author:
-                continue
-            if body and body.lower() not in c["body"].lower():
-                continue
-            if (after and ts < after) or (before and ts >= before):
-                continue
-            rows.append(c)
+        rows = [c for c in pool if c["author"] == author
+                and (not after or created(c) >= after) and (not before or created(c) < before)]
         rows.sort(key=lambda c: c["created_utc"], reverse=True)
         capped = len(rows) >= max_items
         return PagedRead(status=200, items=rows[:max_items], complete=not capped,

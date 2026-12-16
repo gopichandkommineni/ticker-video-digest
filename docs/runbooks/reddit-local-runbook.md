@@ -11,9 +11,11 @@ Design: [reddit-topics-v2](../specs/reddit-topics-v2.md).
 > Actions. What to expect from it:
 >
 > - Posts appear a few hours after they're written; scores fill in later.
-> - Listing a subreddit's posts by date is reliable. Text search is not: it
->   often times out on big subreddits and is refused across all of Reddit. The
->   pull lists wherever it can, and says what it couldn't read.
+> - Listing a subreddit's (or a user's) posts by date is reliable. Text search
+>   is not: it often times out on big subreddits and is refused across all of
+>   Reddit. So the pull lists every post in the window and matches your terms
+>   itself, and says what it couldn't read. You always name the subreddits or
+>   users to read — `find` (step 1) suggests subreddits.
 > - About 1 request in 3 answers "Timeout. Maybe slow down a bit"; every call
 >   is retried, and failures are counted in the run report.
 >
@@ -52,53 +54,80 @@ Suggested pull (check the list first):
 post there counts. *discusses* ones mention it among much else: pass them
 with `--in` and only posts that mention a term count.
 
-**Step 2 — pull it once.** Into a throwaway local database
-(`data/local-reddit.db`); prints what was read and the top posts:
+**Step 2 — search it: the top 10, right now.** Reads the subreddits over the
+window, keeps the posts that mention a term, and prints the top posts with
+their top comments. Everything read is also stored in a throwaway local
+database (`data/local-reddit.db`):
+
+```bash
+./run reddit search "carbon fiber" --in RKLB,Composites --since 2026-11-01 --until 2026-12-10
+```
+
+```
+# Reddit — carbon-fiber
+
+_Aggregated public commentary from Reddit, for research. Not investment advice._
+
+- Window: 2026-11-01 → 2026-12-11
+- Posts about this topic in the window: **8**; showing the top 8 by top
+- Terms: carbon fiber
+- Term matches in: r/RKLB, r/Composites
+
+## 1. Carbon Fiber Tank Success (New Glenn)
+
+r/RKLB · u/curiousity_kills_me · 2026-11-06 · ▲ 139 · 💬 19 · matched: carbon fiber
+https://reddit.com/r/RKLB/comments/1xpdxkq/carbon_fiber_tank_success_new_glenn/
+
+> New Glenn carbon fiber Composite tank successfully survived max pressure …
+
+**Top comments (10)**
+
+- ▲ 31 u/DeliriumOK: I don't think anyone thought the stage 1 tank was impossible.
+…
+---
+Read: r/RKLB 247 · r/Composites 44
+```
+
+(A real run, 2026-12-16, about a minute.) Several terms: `search "carbon
+fiber" "carbon composite" …`. Where to read:
+
+| Option | Meaning |
+|---|---|
+| `--in SUBS` | Search these subreddits: only posts that mention a term count |
+| `--own SUBS` | Every post in these subreddits counts (a community about the topic) |
+| `--user NAMES` | These Reddit users' posts **and comments**, wherever they wrote them (with terms: only those that mention one). Each comment comes with the thread it is in |
+
+**When:** `--days N` (the last N days, default 90), or exact UTC days with
+`--since 2026-01-01 --until 2026-03-31` (the `--until` day is included;
+`--since` alone means up to now).
+
+**Step 2b — a bigger pull, with a report.** `pull` takes the same options and
+prints what was read from each place instead of the whole document; use it for
+long windows and many subreddits:
 
 ```bash
 ./run reddit pull --name carbon-composites \
-    --terms "carbon fiber,carbon composite,composite" \
-    --in Composites,CarbonFiber,RKLB,aerospace --days 365 --export carbon.md
+    --terms "carbon fiber,carbon composite" \
+    --own Composites,CarbonFiber --in RKLB,aerospace --days 365 --export carbon.md
 ```
 
-(`--own Composites,CarbonFiber` instead would count every post there.)
+It prints a table of what it read from each subreddit or user (how many
+posts, and whether it got all of them), then the top posts.
 
-```
-## Reddit pull — carbon-composites ⚠️ partial
+Choose terms that are specific enough: a bare word like "composite" also
+matches posts that mention it in passing.
 
-Window: 2025-12-16 → 2026-12-16 09:06 UTC
-Posts about the topic: **548** (548 new, 0 already stored) · comments saved: 100
-
-| Subreddit | Role | Read by | Posts read | Complete |
-| r/Composites | search | listing | 401 | yes |
-| r/CarbonFiber | search | listing | 945 | yes |
-| r/RKLB | search | listing | 2875 | yes |
-| r/aerospace | search | mixed | 3000 | no |
-
-Incomplete:
-- r/aerospace: text search refused and listing incomplete for 2 of 13 slices (2025-12-21–2026-01-20, …)
-
-Top posts:
- 1. ▲720   💬55   r/RKLB: Rocket Lab on a posting spree on twitter
- 2. ▲362   💬14   r/CarbonFiber: Carbon fiber Charizard
- …
-```
-
-(A real run, 2026-12-16, about 10 minutes.) Choose terms that are specific
-enough: a bare word like "composite" also matches posts that mention it in
-passing.
-
-`⚠️ partial` means some of a subreddit couldn't be read (the "Incomplete"
-lines say which months and why); what was read is stored. Options:
+`⚠️ partial` means part of a subreddit couldn't be read even after a slower
+second try (the "Incomplete" lines say back to when, and why). What was read is
+stored; pulling again later fills the gap.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--days N` | 90 | How far back |
 | `--top N` | 10 | Posts listed (and in `--export`) |
 | `--comments N` | 10 | Comments per post in the export |
 | `--comments-on N` | 10 | Fetch comments for the top N posts |
 | `--ticker T` | — | A stock: `T` alone only counts as `$T` when it's an everyday word (ON, PATH) |
-| `--max-scan N` | 3000 | Posts read per subreddit before switching to text search |
+| `--max-scan N` | 10000 | Posts read per subreddit at most |
 | `--export FILE` | — | `.md` or `.json`: the top posts with their comments |
 
 **Step 3 — export for analysis**, any time later, from what's stored:
@@ -107,14 +136,16 @@ lines say which months and why); what was read is stored. Options:
 ./run reddit export carbon-composites --top 10 --out carbon.md
 ./run reddit export carbon-composites --all --format json --out carbon.json
 ./run reddit export carbon-composites --days 30 --sort comments
+./run reddit export carbon-composites --since 2026-01-01 --until 2026-03-31
 ```
 
 The Markdown reads top to bottom: each post's text, then its top comments,
 with why it matched. That file is what goes to the analysis step.
 
 **Without a laptop:** Actions → **Reddit — Pull a Topic** → Run workflow. Same
-inputs; the export is on the run page as the `reddit-pull` artifact. Tick
-*save* to keep the posts in the real `data/reddit.db`.
+inputs (`user` for users; `window` is a number of days like `90`, or dates like
+`2026-01-01..2026-03-31`); the export is on the run page as the `reddit-pull`
+artifact. Tick *save* to keep the posts in the real `data/reddit.db`.
 
 ## 3. Follow a topic daily
 
@@ -123,6 +154,7 @@ Topics live in `config/reddit_topics.yaml` (edit it by hand, or):
 ```bash
 ./run reddit add carbon-composites --terms "carbon fiber,carbon composite" \
     --own Composites,CarbonFiber --in RKLB,aerospace --first-days 90
+./run reddit add analyst-watch --user some_analyst   # everything one user writes
 ./run reddit follow carbon-composites      # the daily job pulls it
 ./run reddit unfollow carbon-composites
 ./run reddit topics                        # what's configured, what's stored
@@ -435,8 +467,8 @@ own failures at the end. Common reasons:
 
 | Reason | Meaning |
 |---|---|
-| `arctic_shift [422] Timeout. Maybe slow down a bit` | The archive's text search is overloaded (it happens even for tiny searches). After the first one, a run stops using text search for 30 minutes and reads subreddits' posts instead, matching keywords itself — only a problem if the report's **Problems** list still has entries. Check the archive yourself: `curl -s "https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=cybersecurity&query=cybersecurity&limit=5&after=$(( $(date +%s) - 86400 ))"` |
-| `arctic_shift [422]` with another reason | The archive found that one search too expensive. Retried day by day, then by reading the subreddit's posts |
+| `arctic_shift [422] Timeout. Maybe slow down a bit` | The archive was briefly overloaded (about 1 request in 3). Every call is retried, and a listing cut short gets a slower second pass — only a problem if the report's **Problems** list still has entries. Check the archive yourself: `curl -s "https://arctic-shift.photon-reddit.com/api/posts/search?subreddit=RKLB&limit=5"` |
+| `arctic_shift [422]` with another reason | The archive refused that read; the report says which subreddit or user, and pulling again later fills the gap |
 | `arctic_shift [no response] …` | Network error reaching the archive |
 | `digest_llm … usage limit` | The Claude plan's allowance is spent; the next run retries |
 

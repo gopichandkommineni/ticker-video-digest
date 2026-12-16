@@ -2,8 +2,10 @@
 
 **Project:** Casino-Coherent Momentum Dashboard / Reddit
 **Date drafted:** 2026-12-16
-**Status:** Implemented — the ingestion layer. Analysis of what it collects is
-the next step and not part of this spec.
+**Status:** Implemented — the ingestion layer. Revised the same day (§12):
+users, date windows and a `search` command added; the archive's text search
+dropped. Analysis of what it collects is the next step and not part of this
+spec.
 **Supersedes:** [reddit-ingestion-v1](reddit-ingestion-v1.md) for how posts are
 collected. The digest ([reddit-digest-v1](reddit-digest-v1.md)) is unchanged.
 
@@ -41,8 +43,9 @@ Live probe of the archive (Arctic Shift), same day:
   a big subreddit mostly times out, even one month at a time.
 - No sort by score; newest posts are ~3 hours old.
 
-Hence the design: **list wherever affordable, search only where listing would
-read too much, and always say what could not be read.**
+Hence the design: **list everything in the window, match terms here, and
+always say what could not be read.** (The first version still tried the
+archive's text search for busy subreddits; §12 explains why it was dropped.)
 
 ## 3. Shape
 
@@ -75,6 +78,8 @@ carbon-composites:
   terms: [carbon fiber, carbon composite, composite tank]
   own_subreddits: [Composites, CarbonFiber]     # every post counts
   search_subreddits: [RKLB, RocketLab, aerospace]  # only posts that mention a term
+  users: []            # Reddit users whose posts and comments count (with terms:
+                       # only those that mention one)
   follow: false        # true → the daily job pulls it
   first_days: 30       # how far back its first daily pull reads
   keep: true           # never pruned (default for named topics)
@@ -88,37 +93,49 @@ carbon-composites:
 | Followed topic | `config/reddit_topics.yaml`, `follow: true` | `carbon-composites` | forever |
 | One-off research | the command line, or the config file with `follow: false` | any slug | forever |
 
+A topic needs at least one subreddit or user; a search subreddit needs terms.
 Matching is whole-word and case-insensitive, except an all-capitals term
 (a ticker) which must appear in capitals. Every match records **why**: `via
-subreddit` (an own subreddit) or `via search` with the terms that matched.
+subreddit` (an own subreddit), `via user`, or `via search` with the terms that
+matched. When more than one applies, the strongest wins in that order.
 
 ## 5. How a pull reads
 
-For each subreddit of each topic, over the window:
+For each topic, over the window:
 
-1. **Own subreddit** → list every post (paged, newest first, up to
-   `max_scan` = 3,000).
-2. **Search subreddit** → peek at one page to estimate its rate. If listing the
-   whole window fits in `max_scan`, list it and match locally (complete and
-   reliable). If not (r/wallstreetbets over a year), use the archive's text
-   search in 30-day slices, one quick retry each. Slices the archive refuses
-   are listed instead while the budget lasts. After 3 refused slices in a row
-   with nothing found, the rest of that subreddit is listed directly.
-3. A subreddit shared by several topics in one run (r/stocks for 60 stocks) is
+1. **Every subreddit is listed**: all its posts, paged, newest first, up to
+   `max_scan` (3,000 a day; 10,000 for a research pull). An own subreddit
+   keeps every post; a search subreddit keeps posts whose title or text
+   mentions a term. Listing is cheap — four days of r/wallstreetbets is 457
+   posts (measured 2026-12-16).
+2. A listing the archive **cuts short** (its timeouts outlast the retries)
+   gets one slower second pass from where it stopped (waits of 20 s, then
+   40 s), before anything is reported missing.
+3. Each **user** is read directly: their posts and their comments over the
+   window — all of them, or with terms only those that mention one. A user's
+   comment is stored with the title of the thread it is in, and that thread is
+   fetched too, so it reads in context.
+4. A subreddit shared by several topics in one run (r/stocks for 60 stocks) is
    **listed once** over the widest window any of them needs.
-4. Anything not fully read is reported per subreddit, and the topic's status
-   becomes `partial`, or `failed` if nothing could be read.
+5. Anything not fully read is reported per subreddit or user, and the topic's
+   status becomes `partial`, or `failed` if nothing could be read.
 
 Comments: the archive's comment tree for a post, top 10 by score, `[deleted]`
 and `[removed]` dropped. A research pull fetches them for its top 10 posts. A
 daily pull fetches them for each topic's top 3 new posts plus every notable
 post (score ≥ 20 or ≥ 15 comments), refetched while it is under 3 days old.
+Comments are not searched for on their own: apart from a followed user's,
+they come with the post they are under.
 
 ## 6. Once vs daily
 
-**Once** — `pull_once(topic, after, before)`, behind `./run reddit pull` and
-the **Reddit — Pull a Topic** workflow. Reads the window, stores it, records
-the pull in `topic_pulls` (mode `once`).
+**Once** — `pull_once(topic, after, before)`, behind `./run reddit pull`,
+`./run reddit search` and the **Reddit — Pull a Topic** workflow. Reads the
+window, stores it, records the pull in `topic_pulls` (mode `once`). The window
+is `--days N` back from now, or exact UTC days with `--since 2026-01-01
+--until 2026-03-31` (the `--until` day included). `search` is the quick form:
+it prints the top posts with their comments straight away (`--top 10` by
+default) as well as storing them.
 
 **Daily** — `run_daily(topics)`, behind `reddit_ingest.yml`: all stocks plus
 all followed topics in one run. Each topic reads from its last successful pull,
@@ -127,7 +144,7 @@ less a 3-day overlap (the archive fills posts and scores in late), capped at
 with no pulls yet continues from the last daily run before this change, so the
 switch doesn't re-read a week for 64 stocks.
 
-## 7. Storage — `data/reddit.db`, schema version 1
+## 7. Storage — `data/reddit.db`, schema version 2
 
 Existing tables are unchanged (`runs`, `posts`, `comments`, `post_tickers`,
 `digests`, `insights`). New:
@@ -135,15 +152,21 @@ Existing tables are unchanged (`runs`, `posts`, `comments`, `post_tickers`,
 | Table | Holds |
 |---|---|
 | `topics` | Each topic pulled: name, label, its spec as JSON, `keep` |
-| `item_topics` | Which posts belong to which topic, `via` subreddit/search, the matched terms |
+| `item_topics` | Which posts belong to which topic, `via` subreddit/user/search, the matched terms |
+| `comment_topics` | The same for comments: a followed user's comments (version 2) |
 | `topic_pulls` | Every pull: window, mode, status, counts, and notes on what was incomplete |
 
+Version 2 also adds `comments.subreddit` and `comments.post_title` (a user's
+comment can sit in a thread nobody stored) and `topic_pulls.comments_matched`.
+
 `PRAGMA user_version` records the schema. On first open, an older file is
-migrated and `item_topics` is backfilled from `post_tickers` (as `$TICKER`).
+migrated (missing columns added, new tables created) and `item_topics` is
+backfilled from `post_tickers` (as `$TICKER`).
 Stock topics still write `post_tickers`, because the digest reads it.
 
-**Pruning** applies only to posts with no kept topic: older than 90 days, or
-quiet (score < 5 and < 3 comments) after 14 days.
+**Pruning** applies only to posts with no kept topic, and never to the thread
+of a kept topic's comment: older than 90 days, or quiet (score < 5 and < 3
+comments) after 14 days.
 
 **Local runs** use `data/local-reddit.db` (`./run reddit` sets
 `REDDIT_DB_PATH`). Never commit a local `reddit.db`. Only the workflows write
@@ -153,7 +176,8 @@ the production file.
 
 `export.build(conn, topic, since, until, top, comments, sort)` returns a
 `TopicExport`: the topic's spec, its posts ranked by score (or comments, or
-newest), each with its top comments and why it matched. `to_markdown()` turns
+newest), each with its top comments and why it matched, then the comments of
+the topic's users with the thread each is in. `to_markdown()` turns
 it into a document a person or an LLM can read top to bottom, carrying the
 "not investment advice" disclaimer. The workflow uploads both forms as the
 `reddit-pull` artifact. **This is the hand-off to the analysis layer.**
@@ -185,6 +209,34 @@ worth paying for.
 ## 11. Not in this spec
 
 - Analysis of pulled topics (next).
+- Searching all of Reddit (§12).
 - A dashboard page for topics.
 - Other sources (X, YouTube, Substack) on the same `ContentItem` model — the
   package layout leaves room for them, one at a time.
+
+## 12. Revision, 2026-12-16 — simpler and Arctic Shift only
+
+The owner asked for reliable ingestion by subreddit, by user and by topic,
+search inside a subreddit, any time window, and the top 10 posts with their
+comments. A first revision added all of that plus a search of comment text in
+each subreddit (to find a topic discussed inside a daily thread). That search
+times out past ~10 days of a busy subreddit, and making it work took date
+slicing, halving slices that timed out, and its own matching rules — the
+slowest, most fragile part of the layer. The owner chose the simpler shape:
+
+| Kept | Dropped |
+|---|---|
+| Listing every subreddit, matching terms here | The archive's post text search and the fallback logic around it (it failed in nearly every production run) |
+| Users: their posts and comments | Searching comment text in a subreddit |
+| `--since/--until` windows, the `search` command | The `match_comments` switch |
+| The slower second pass for a listing cut short | |
+
+The same carbon-fiber search over r/RKLB and r/Composites (2026-11-01 →
+2026-12-10) went from 4 min 40 s to about 1 min, and read everything.
+
+**Searching all of Reddit** was looked at and left out. Arctic Shift refuses it
+(every search needs a subreddit or an author). PullPush refused the first
+request from an automated client ("does not provide free scraping resources
+for agents"). Reddit's own API needs an approved app; paid scrapers (Apify)
+need a paid account. Decision: **Arctic Shift only** — name the subreddits and
+users, and use `find` to suggest subreddits.

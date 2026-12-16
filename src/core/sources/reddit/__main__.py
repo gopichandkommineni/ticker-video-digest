@@ -83,6 +83,10 @@ def _window(args: argparse.Namespace, now: datetime,
     return after, before
 
 
+_ROLE = {"own": "every post", "search": "posts that mention a term",
+         "user": "their posts and comments"}
+
+
 def _window_text(after: datetime | None, before: datetime) -> str:
     return (f"{after:%Y-%m-%d}" if after else "the beginning") + f" → {before:%Y-%m-%d %H:%M} UTC"
 
@@ -139,14 +143,15 @@ def _render_pull(rep: PullReport, top: list) -> list[str]:
         "",
         (f"Posts about the topic: **{rep.posts_matched}** "
          f"({rep.posts_new} new, {rep.posts_updated} already stored) · "
-         f"comments about it: **{rep.comments_matched}** · "
-         f"top comments fetched: {rep.comments_saved}"),
+         + (f"comments by the topic's users: **{rep.comments_matched}** · "
+            if rep.comments_matched else "")
+         + f"top comments fetched: {rep.comments_saved}"),
         "",
-        "| Read | Role | How | Items read | Complete |",
-        "|---|---|---|---|---|",
+        "| Read | What counts | Items read | Complete |",
+        "|---|---|---|---|",
     ]
     for r in rep.reads:
-        lines.append(f"| {r.label} | {r.role} | {r.method} | {r.posts_read} | "
+        lines.append(f"| {r.label} | {_ROLE[r.role]} | {r.posts_read} | "
                      f"{'yes' if r.complete else '**no**'} |")
     if rep.notes:
         lines += ["", "Incomplete (what was read is stored; pulling again fills gaps):"]
@@ -173,7 +178,7 @@ def _adhoc_topic(args: argparse.Namespace, terms: list[str]) -> Topic:
     name = args.name or slugify((terms or own or users)[0])
     return Topic(name=name, label=args.label or "", terms=terms, own_subreddits=own,
                  search_subreddits=within, users=users, ticker=args.ticker,
-                 match_comments=not args.no_comment_search)
+                 )
 
 
 def _pull(args: argparse.Namespace, topic: Topic) -> tuple[PullReport, export_mod.TopicExport]:
@@ -286,7 +291,7 @@ def cmd_add(args: argparse.Namespace) -> int:
     topic = Topic(name=args.name, label=args.label or "", terms=_split(args.terms),
                   own_subreddits=_split(args.own), search_subreddits=_split(args.within),
                   users=_split(args.user), ticker=args.ticker, follow=args.follow,
-                  first_days=args.first_days, match_comments=not args.no_comment_search)
+                  first_days=args.first_days)
     topics[args.name] = topic
     path = save_topics(topics)
     _print(f"Saved '{args.name}' to {path}" + (" — followed daily." if args.follow else "."))
@@ -343,12 +348,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     def where(p: argparse.ArgumentParser) -> None:
         p.add_argument("--in", dest="within",
-                       help="subreddits to search: posts (and comments) that mention a term")
+                       help="subreddits to search: posts that mention a term")
         p.add_argument("--own", help="subreddits where every post counts")
         p.add_argument("--user", help="Reddit users whose posts and comments count "
                                       "(with terms: those that mention one)")
-        p.add_argument("--no-comment-search", action="store_true",
-                       help="don't look for comments that mention a term")
 
     def window(p: argparse.ArgumentParser, days: int | None) -> None:
         p.add_argument("--days", type=int, default=days,
@@ -404,7 +407,6 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--in", dest="within", help="subreddits to search for the terms")
     a.add_argument("--own", help="subreddits where every post counts")
     a.add_argument("--user", help="users whose posts and comments count")
-    a.add_argument("--no-comment-search", action="store_true")
     a.add_argument("--ticker")
     a.add_argument("--label")
     a.add_argument("--follow", action="store_true", help="pull it daily")

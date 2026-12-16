@@ -137,7 +137,7 @@ def to_markdown(exp: TopicExport, body_chars: int = 1_200, comment_chars: int = 
     lines.append(f"- Posts about this topic in the window: **{exp.posts_total}**; "
                  f"showing the top {len(exp.posts)} by {exp.sort}")
     if exp.comments_total:
-        lines.append(f"- Comments about it (in other threads too): **{exp.comments_total}**; "
+        lines.append(f"- Comments by the topic's users: **{exp.comments_total}**; "
                      f"showing the top {len(exp.comments)}")
     spec = exp.spec or {}
     if spec.get("terms"):
@@ -167,9 +167,8 @@ def to_markdown(exp: TopicExport, body_chars: int = 1_200, comment_chars: int = 
             for c in ep.comments:
                 lines.append(f"- ▲ {c.score} u/{c.author}: {_quote(c.text, comment_chars)}")
     if exp.comments:
-        lines += ["", "---", "", f"## Comments about {title}", "",
-                  ("_Comments that mention the topic (or were written by a followed user), "
-                   "wherever they were posted._")]
+        lines += ["", "---", "", "## Comments by the topic's users", "",
+                  "_Wherever they were posted, with the thread each is in._"]
         for i, ec in enumerate(exp.comments, 1):
             c = ec.comment
             thread = ec.thread_title or "(thread)"

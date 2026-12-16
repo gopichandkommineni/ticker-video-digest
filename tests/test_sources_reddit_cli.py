@@ -83,23 +83,20 @@ def _at(p: dict, days_ago: float) -> dict:
     return p
 
 
-def test_search_prints_the_top_posts_and_the_comments_that_mention_the_terms(env, monkeypatch, capsys):
+def test_search_prints_the_top_posts_with_their_comments(env, monkeypatch, capsys):
     fake = FakeArchive(
         [_recent(post("r1", "RKLB", "Neutron carbon composite tanks", score=150)),
          _recent(post("r2", "RKLB", "Launch thread", score=900))],
-        comments={"r1": [comment("k1", "r1", "AFP is the bottleneck", score=60)]},
-        loose_comments=[_recent(comment("m1", "r2", "the carbon composite tanks again", score=30,
-                                        sub="RKLB", link_title="Launch thread"))])
+        comments={"r1": [comment("k1", "r1", "AFP is the bottleneck", score=60)]})
     monkeypatch.setattr(cli, "pull_once", partial(cli.pull_once, client=fake))
     out = env / "s.json"
     assert cli.main(["search", "carbon composite", "--in", "RKLB", "--days", "7",
                      "--out", str(out)]) == 0
     printed = capsys.readouterr().out
     assert "## 1. Neutron carbon composite tanks" in printed and "Launch thread\n" not in printed
-    assert "## Comments about carbon-composite" in printed
-    assert "the carbon composite tanks again" in printed and "on “Launch thread”" in printed
+    assert "▲ 60 u/c: AFP is the bottleneck" in printed
     assert "Read: r/RKLB" in printed and "not investment advice" in printed.lower()
-    assert '"comments_total": 1' in out.read_text()
+    assert '"posts_total": 1' in out.read_text()
 
 
 def test_a_window_reads_only_between_since_and_until(env, monkeypatch, capsys):
@@ -133,10 +130,10 @@ def test_a_users_posts_and_comments_can_be_pulled_and_followed(env, monkeypatch,
     monkeypatch.setattr(cli, "pull_once", partial(cli.pull_once, client=fake))
     assert cli.main(["pull", "--user", "u/analyst", "--days", "7"]) == 0
     printed = capsys.readouterr().out
-    assert "u/analyst" in printed and "comments about it: **1**" in printed
-    assert cli.main(["add", "analyst-watch", "--user", "analyst", "--no-comment-search"]) == 0
-    t = load_topics()["analyst-watch"]
-    assert t.users == ["analyst"] and not t.match_comments
+    assert "| u/analyst | their posts and comments |" in printed
+    assert "comments by the topic's users: **1**" in printed
+    assert cli.main(["add", "analyst-watch", "--user", "analyst"]) == 0
+    assert load_topics()["analyst-watch"].users == ["analyst"]
     capsys.readouterr()
     assert cli.main(["topics"]) == 0
     assert "u/analyst" in capsys.readouterr().out

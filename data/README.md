@@ -51,10 +51,11 @@ Written by `reddit_ingest.yml` (every stock plus followed topics, daily) and
 | `posts` | One row per Reddit post: title, text, score, comment count |
 | `post_tickers` | Which stock each post was collected for, and how (own subreddit or search) |
 | `topics` | Every topic pulled — a stock (`$RKLB`) or a named one (`carbon-composites`) — with its definition |
-| `item_topics` | Which posts belong to which topic, and how (own subreddit, or which terms matched) |
+| `item_topics` | Which posts belong to which topic, and how (own subreddit, a followed user, or which terms matched) |
+| `comment_topics` | Which comments belong to a topic: those a followed user wrote |
 | `topic_pulls` | Every pull of a topic: window, once or daily, status, and what couldn't be read |
 | `post_scores` | How each post's score changed over time |
-| `comments` | Top comments on busy posts, with what each one replied to |
+| `comments` | Top comments on busy posts, with what each one replied to; and followed users' comments, with the title of the thread they're in |
 | `runs` | One row per ingestion run: what it read and whether it worked |
 | `digests` | The daily per-stock Reddit brief: summary, mood, status |
 | `insights` | Each day's insights per stock, with links to their source posts |

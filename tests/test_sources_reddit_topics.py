@@ -124,12 +124,10 @@ def test_the_strongest_evidence_wins_own_then_user_then_search():
     assert t.match("cats", "nothing", "analyst") is None          # terms still apply to users
 
 
-def test_a_comment_counts_by_term_in_any_topic_subreddit_or_by_user():
+def test_only_a_followed_users_comments_count_on_their_own():
     t = Topic(name="t", terms=["Neutron"], own_subreddits=["RKLB"], users=["analyst"])
-    assert t.match_comment("RKLB", "Neutron update") == ("search", "Neutron")
-    assert t.match_comment("RKLB", "great launch") is None        # own ≠ every comment
-    assert t.match_comment("cats", "Neutron update") is None
-    assert t.match_comment("cats", "Neutron update", "analyst") == ("user", "u/analyst: Neutron")
+    assert t.match_comment("Neutron update", "analyst") == ("user", "u/analyst: Neutron")
+    assert t.match_comment("great launch", "analyst") is None       # terms apply to users
+    assert t.match_comment("Neutron update", "someone") is None     # comes with its post instead
     s = stock_topic("ON", ["ON", "ON Semiconductor"], [], ["stocks"])
-    assert not s.match_comments
     assert s.term_hits("turn it ON") == [] and s.term_hits("$ON beat") == ["ON"]

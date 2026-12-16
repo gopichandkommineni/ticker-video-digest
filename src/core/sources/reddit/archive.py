@@ -10,12 +10,13 @@ HTTPS, with no key. What it is like in practice (measured 2026-12-16):
   `422 "Timeout. Maybe slow down a bit"`, on small subreddits as much as big
   ones. Retrying after a few seconds recovered every one we tried, so every
   call here retries those (and transport errors, 429 and 5xx).
-- **Reading is reliable, post text search is not**: listing a subreddit's or
-  a user's posts works; a keyword search of posts inside a big subreddit times
-  out most of the time (even one week at a time), and a keyword search across
-  all of Reddit is refused outright (400: it needs a subreddit or an author).
-  Searching *comments* by text inside a subreddit does work. The pull layer
-  is built around that.
+- **Reading is reliable, text search is not**: listing a subreddit's or a
+  user's posts and comments works; a keyword search of posts inside a big
+  subreddit times out most of the time (even one week at a time), a keyword
+  search of comments times out past ~10 days of a busy subreddit, and a
+  keyword search across all of Reddit is refused outright (400: it needs a
+  subreddit or an author). So this client only lists; matching terms is done
+  by the pull layer.
 - **No relevance or score ordering**: results come newest first only.
 
 Every call returns a result that says whether it worked and, for paged reads,
@@ -235,30 +236,24 @@ class ArchiveClient:
         *,
         subreddit: str | None = None,
         author: str | None = None,
-        query: str | None = None,
         after: datetime | None = None,
         before: datetime | None = None,
         max_items: int = 500,
         retry_delays: tuple[float, ...] | None = None,
     ) -> PagedRead:
-        """Posts newest → oldest in [after, before).
-
-        *subreddit* or *author* is required by the archive; *query* adds its
-        (unreliable) full-text search on top.
-        """
+        """Posts newest → oldest in [after, before), of a *subreddit* or an
+        *author* (the archive needs one of them)."""
         params: dict = {}
         if subreddit:
             params["subreddit"] = subreddit
         if author:
             params["author"] = author
-        if query:
-            params["query"] = query
         return self._paged("posts/search", params, after, before, max_items, retry_delays)
 
     def posts_by_ids(self, ids: list[str],
                      retry_delays: tuple[float, ...] | None = None) -> ArchiveResponse:
         """Posts by id (with or without t3_), up to 100 per call: the threads
-        that matched comments belong to."""
+        a followed user's comments belong to."""
         bare = sorted({i.removeprefix("t3_") for i in ids if i})
         items: list[dict] = []
         status, error, attempts = 200, "", 0
@@ -287,28 +282,18 @@ class ArchiveClient:
             resp = self.call("comments/search", {**params, "link_id": f"t3_{bare}"})
         return resp
 
-    def comment_search(
+    def user_comments(
         self,
+        author: str,
         *,
-        subreddit: str | None = None,
-        author: str | None = None,
-        body: str | None = None,
         after: datetime | None = None,
         before: datetime | None = None,
         max_items: int = 1_000,
         retry_delays: tuple[float, ...] | None = None,
     ) -> PagedRead:
-        """Comments newest → oldest in [after, before): a subreddit's or a
-        user's, optionally only those whose text contains *body*. Unlike post
-        text search, comment text search answers reliably (measured 2026-12-16)."""
-        params: dict = {}
-        if subreddit:
-            params["subreddit"] = subreddit
-        if author:
-            params["author"] = author
-        if body:
-            params["body"] = body
-        return self._paged("comments/search", params, after, before, max_items, retry_delays)
+        """A user's comments newest → oldest in [after, before)."""
+        return self._paged("comments/search", {"author": author}, after, before, max_items,
+                           retry_delays)
 
     # --- subreddits -----------------------------------------------------------
 

@@ -166,56 +166,60 @@ def test_a_subreddit_link_is_not_downgraded_by_a_later_search_hit(tmp_path):
 
 
 def _talk():
-    """r/RKLB: a launch thread that only its comments tie to carbon fiber, plus
-    a user who posts and comments elsewhere."""
+    """A followed user who posts and comments in other people's threads, plus
+    term talk in r/RKLB comments that is not pulled on its own any more."""
     return FakeArchive(
         [post("t1", "RKLB", "Daily discussion", score=20, hours_ago=24 * 3),
-         post("u1", "investing", "Carbon fiber names I hold", author="analyst", score=12, hours_ago=24 * 5)],
+         post("u1", "investing", "Carbon fiber names I hold", author="analyst", score=12,
+              hours_ago=24 * 5)],
         loose_comments=[
-            comment("m1", "t1", "The carbon fiber tanks are the story", score=40, sub="RKLB",
-                    hours_ago=24 * 3, link_title="Daily discussion"),
-            comment("m2", "gone", "carbon fiber again", score=5, sub="RKLB", hours_ago=24 * 2,
-                    link_title="A thread the archive lost"),
-            comment("m3", "zz", "Neutron's carbon fiber is on track", author="analyst", sub="stocks",
-                    hours_ago=24, link_title="What are you buying"),
-            comment("m4", "t1", "nothing relevant", score=99, sub="RKLB", hours_ago=24 * 3)],
+            comment("m1", "t1", "The carbon fiber tanks are the story", author="analyst",
+                    score=40, sub="RKLB", hours_ago=24 * 3, link_title="Daily discussion"),
+            comment("m2", "gone", "carbon fiber again", author="analyst", score=5, sub="stocks",
+                    hours_ago=24 * 2, link_title="A thread the archive lost"),
+            comment("m3", "zz", "Neutron's carbon fiber is on track", author="analyst",
+                    sub="stocks", hours_ago=24, link_title="What are you buying"),
+            comment("m4", "t1", "off topic", author="analyst", score=99, sub="RKLB", hours_ago=24),
+            comment("m5", "t1", "carbon fiber, says someone else", score=70, sub="RKLB",
+                    hours_ago=24 * 3)],
     )
 
 
-def test_matched_comments_are_stored_linked_and_their_threads_fetched(tmp_path):
+def _carbon() -> Topic:
+    return Topic(name="carbon", terms=["carbon fiber"], search_subreddits=["RKLB"],
+                 users=["analyst"])
+
+
+def test_a_users_comments_are_stored_linked_and_their_threads_fetched(tmp_path):
     db = tmp_path / "r.db"
     fake = _talk()
-    topic = Topic(name="carbon", terms=["carbon fiber"], search_subreddits=["RKLB"],
-                  users=["analyst"])
-    rep = pull_once(topic, NOW - timedelta(days=30), NOW, db_path=db, client=fake, now=NOW,
+    rep = pull_once(_carbon(), NOW - timedelta(days=30), NOW, db_path=db, client=fake, now=NOW,
                     comment_posts=0)
     assert rep.comments_matched == 3 and rep.comments_new == 3 and rep.user_posts == 1
     conn = store.connect(db)
     got = {r["comment_id"]: (r["via"], r["thread_title"]) for r in store.topic_comments(conn, "carbon")}
-    assert got == {"m1": ("search", "Daily discussion"),
-                   "m2": ("search", "A thread the archive lost"),   # thread title kept from the comment
-                   "m3": ("user", "What are you buying")}
-    # m1's thread was fetched (it isn't a topic post — only its comment is).
+    assert got == {"m1": ("user", "Daily discussion"),
+                   "m2": ("user", "A thread the archive lost"),     # thread title kept from the comment
+                   "m3": ("user", "What are you buying")}           # m4 has no term; m5 isn't theirs
+    # m1's thread was fetched (it isn't a topic post — only the user's comment is).
     assert conn.execute("SELECT title FROM posts WHERE post_id='t1'").fetchone()[0] == "Daily discussion"
     assert [r["post_id"] for r in store.topic_posts(conn, "carbon")] == ["u1"]
     assert conn.execute("SELECT comments_matched FROM topic_pulls").fetchone()[0] == 3
     assert any(e.get("max_items") == IngestConfig().once_max_scan for e in fake.log
-               if not e.get("comments"))
+               if e.get("subreddit"))
 
 
-def test_the_export_lists_matched_comments_with_their_threads(tmp_path):
+def test_the_export_lists_the_users_comments_with_their_threads(tmp_path):
     db = tmp_path / "r.db"
-    topic = Topic(name="carbon", terms=["carbon fiber"], search_subreddits=["RKLB"],
-                  users=["analyst"])
-    pull_once(topic, NOW - timedelta(days=30), NOW, db_path=db, client=_talk(), now=NOW,
+    pull_once(_carbon(), NOW - timedelta(days=30), NOW, db_path=db, client=_talk(), now=NOW,
               comment_posts=0)
     conn = store.connect(db)
     exp = build(conn, "carbon", top=2)
     assert exp.comments_total == 3 and [c.comment.item_id for c in exp.comments] == ["m1", "m2"]
     md = to_markdown(exp)
-    assert "## Comments about carbon" in md and "Posts and comments by: u/analyst" in md
+    assert "## Comments by the topic's users" in md and "Posts and comments by: u/analyst" in md
     assert "on “Daily discussion”" in md and "> The carbon fiber tanks are the story" in md
-    assert "matched: carbon fiber" in md
+    assert "by u/analyst: carbon fiber" in md
     newest = build(conn, "carbon", sort="new", top=1)
     assert [c.comment.item_id for c in newest.comments] == ["m3"]
     assert build(conn, "carbon", since=NOW - timedelta(days=2, hours=12)).comments_total == 2
@@ -225,8 +229,9 @@ def test_prune_keeps_a_kept_topics_comments_and_the_threads_they_are_in(tmp_path
     db = tmp_path / "r.db"
     old = 24 * 120
     fake = FakeArchive([post("t", "RKLB", "old daily thread", hours_ago=old)],
-                       loose_comments=[comment("m", "t", "carbon fiber!", sub="RKLB", hours_ago=old)])
-    pull_once(Topic(name="carbon", terms=["carbon fiber"], search_subreddits=["RKLB"]),
+                       loose_comments=[comment("m", "t", "carbon fiber!", author="analyst",
+                                               sub="RKLB", hours_ago=old)])
+    pull_once(Topic(name="carbon", users=["analyst"]),
               NOW - timedelta(days=365), NOW, db_path=db, client=fake, now=NOW, comment_posts=0)
     conn = store.connect(db)
     assert store.prune(conn, now=NOW, keep_days=90, quiet_days=14, quiet_score=5,

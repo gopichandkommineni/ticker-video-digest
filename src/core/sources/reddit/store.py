@@ -9,8 +9,8 @@ Tables (one row each):
     item_topics   which topic(s) a post was collected for, and how
                   (every post of an own 'subreddit', a term 'search' hit, or
                   a post by one of the topic's 'user's)
-    comment_topics  the same for comments that are about a topic (they
-                  mention a term, or one of the topic's users wrote them)
+    comment_topics  the same for comments: those one of the topic's users
+                  wrote (other comments are stored under their post)
     post_tickers  the same for stock topics, by ticker — what the digest reads
     post_scores   a post's score over time — a new row only when it changed
     comments      top comments on chosen posts, and comments that matched a topic,

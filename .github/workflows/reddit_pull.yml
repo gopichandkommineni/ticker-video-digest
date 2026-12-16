@@ -13,9 +13,6 @@ name: Reddit — Pull a Topic
 #   window    how far back: a number of days ("90"), or a date range
 #             ("2026-01-01..2026-03-31", or "2026-01-01.." for up to now)
 #
-# Besides posts, it finds comments that mention a term in those subreddits
-# (wherever they were posted), with the thread each one is in.
-#
 # The run's Summary tab shows what was read and the top posts; the full export
 # (top posts with their comments, Markdown + JSON) is uploaded as the
 # "reddit-pull" artifact — that is what the analysis step reads.

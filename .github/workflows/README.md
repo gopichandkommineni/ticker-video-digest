@@ -28,7 +28,7 @@ close.
 | `youtube_digest.yml` | Read what YouTube said about one stock, and print the thread in the run's Summary tab. 💸 Costs money. |
 | `fintwit-backfill.yml` | Fill in tweet history for one or more handles. 💸 Costs money. |
 | `fintwit-schedule.yml` | Pause or resume the nightly tweet ingest. |
-| `reddit_pull.yml` | **Reddit — Pull a Topic**: the posts and top comments about any topic (a config topic, or terms + subreddits you type), over any window. The top posts show in the Summary tab; the full export (Markdown + JSON) is the `reddit-pull` artifact. Writes nothing unless you tick *save*, which commits `data/reddit.db`. |
+| `reddit_pull.yml` | **Reddit — Pull a Topic**: the posts and top comments about any topic (a config topic, or terms + subreddits and/or users you type), over the last N days or a date range like `2026-01-01..2026-03-31`. The top posts show in the Summary tab; the full export (Markdown + JSON) is the `reddit-pull` artifact. Writes nothing unless you tick *save*, which commits `data/reddit.db`. |
 
 Not every job has a workflow. Run these by hand (see `src/casino_dashboard/README.md`
 and `scripts/README.md`): the subreddit tools (`./run subreddits`,

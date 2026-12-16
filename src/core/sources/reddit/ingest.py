@@ -80,7 +80,7 @@ class PullReport(BaseModel):
     own_posts: int = 0
     search_posts: int = 0
     user_posts: int = 0
-    comments_matched: int = 0        # comments about the topic (mention a term, or a user's)
+    comments_matched: int = 0        # comments by the topic's users
     comments_new: int = 0
     comments_saved: int = 0          # top comments fetched for the topic's top posts
     reads: list[SubredditRead] = Field(default_factory=list)

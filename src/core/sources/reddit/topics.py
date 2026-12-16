@@ -8,8 +8,6 @@ A topic is the unit you research once or follow daily:
                        mention a term count
     users              Reddit users whose posts and comments count — all of
                        them, or (when the topic has terms) those that mention one
-    match_comments     also keep comments in the topic's subreddits that
-                       mention a term (a discussion inside a daily thread)
     ticker             optional: makes it a stock topic, so a noisy ticker
                        (PATH, ON) only counts as "$PATH" or the company name
 
@@ -60,7 +58,6 @@ class Topic(BaseModel):
     own_subreddits: list[str] = Field(default_factory=list)
     search_subreddits: list[str] = Field(default_factory=list)
     users: list[str] = Field(default_factory=list)
-    match_comments: bool = True
     ticker: str | None = None
     follow: bool = False
     # Days the first daily pull of a newly followed topic reads back.
@@ -169,19 +166,11 @@ class Topic(BaseModel):
         hits = self.term_hits(text)
         return ("search", ", ".join(hits)) if hits else None
 
-    def match_comment(self, subreddit: str, text: str,
-                      author: str | None = None) -> tuple[str, str] | None:
-        """Is a comment about this topic? A comment counts when one of the
-        topic's users wrote it, or when it mentions a term in any of the
-        topic's subreddits — an own subreddit's comments don't all count."""
-        by_user = self._by_user(author, text)
-        if by_user:
-            return by_user
-        if not self.match_comments or subreddit.lower() not in {
-                s.lower() for s in self.subreddits()}:
-            return None
-        hits = self.term_hits(text)
-        return ("search", ", ".join(hits)) if hits else None
+    def match_comment(self, text: str, author: str | None = None) -> tuple[str, str] | None:
+        """Is a comment one of this topic's own? Only a followed user's
+        comments are pulled on their own — every other comment comes with
+        the post it is under — so this is the user rule alone."""
+        return self._by_user(author, text)
 
 
 def stock_topic(ticker: str, terms: list[str], own: list[str], search: list[str]) -> Topic:
@@ -191,9 +180,6 @@ def stock_topic(ticker: str, terms: list[str], own: list[str], search: list[str]
         name=f"${ticker}", label=ticker, terms=terms, own_subreddits=own,
         search_subreddits=search or list(DEFAULT_SEARCH_SUBREDDITS), ticker=ticker,
         follow=True, first_days=7, keep=False,
-        # 64 stocks × the general list would cost hundreds of comment searches a
-        # day; the digest reads posts and their top comments instead.
-        match_comments=False,
     )
 
 
@@ -209,7 +195,6 @@ _HEADER = """\
 #   search_subreddits  only posts that mention a term count
 #   users              Reddit users whose posts + comments count (all of them,
 #                      or with terms: those that mention one)
-#   match_comments     also keep comments that mention a term (default true)
 #   follow: true       pulled by the daily job (reddit_ingest.yml)
 #
 # Edit by hand or with `./run reddit add|follow|unfollow|remove`.
