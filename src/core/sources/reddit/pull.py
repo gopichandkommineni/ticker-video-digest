@@ -1,4 +1,4 @@
-"""Pulling a topic: read its subreddits, keep the posts that are about it.
+"""Pulling a topic: read its subreddits and users, keep what is about it.
 
 No database here — this turns topics and a time window into matched
 `ContentItem`s plus an honest account of what was read (`ingest` stores them).
@@ -16,15 +16,24 @@ How a subreddit is read, given what the archive is like (see `archive`):
   per term; a slice the archive refuses is listed instead while the
   `max_scan` budget lasts. Whatever could not be read is reported.
 
+- A listing the archive cuts short (its timeouts outlast the retries) gets one
+  slower **recovery pass** from where it stopped before it is reported.
+- A topic's **users** are read directly: their posts and comments over the
+  window, all of them or (with terms) those that mention one.
+- **Comments** that mention a term are found in each of the topic's
+  subreddits with the archive's comment text search, which (unlike post
+  search) answers reliably. Off for stock topics (`match_comments`).
+
 A listing is read once per subreddit and window and shared by every topic
 that needs it, so 64 stock topics searching the same five big subreddits cost
-five listings, not 640 searches.
+five listings, not 640 searches. User reads and comment searches are shared
+the same way.
 
 Every candidate is matched locally with whole-word patterns
 (`Topic.match`), so the archive's substring hits never leak through.
 """
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -46,34 +55,54 @@ class PullConfig(BaseModel):
     search_chunk_days: int = Field(default=30, ge=1)
     search_retry_delays: tuple[float, ...] = (3.0,)  # text search fails fast, then lists
     search_give_up: int = Field(default=3, ge=1)   # refused slices in a row, nothing found → list the rest
+    recovery_delays: tuple[float, ...] = (20.0, 40.0)  # a listing cut short: one slower pass
+    user_max_items: int = Field(default=2_000, ge=100)   # posts, and comments, per user
+    comment_chunk_days: int = Field(default=30, ge=1)    # comment text search, per slice
+    comment_min_days: float = Field(default=2.0, gt=0)   # a timed-out slice is halved down to this
+    comment_split_reads: int = Field(default=8, ge=0)    # extra reads a slice may take by halving
+    comment_max_items: int = Field(default=2_000, ge=100)  # per subreddit and term
     body_chars: int = 10_000
+    comment_chars: int = 2_000
+
+
+Role = Literal["own", "search", "user", "comments"]
 
 
 class SubredditRead(BaseModel):
-    """What was read from one subreddit for one topic."""
+    """What was read from one place for one topic: a subreddit's posts (own or
+    search), a user's posts and comments, or a subreddit's comments searched."""
 
-    subreddit: str
-    role: Literal["own", "search"]
+    subreddit: str                  # the subreddit, or the user for role 'user'
+    role: Role
     method: Literal["listing", "search", "mixed", "none"] = "listing"
-    posts_read: int = 0
+    posts_read: int = 0             # items read: posts, or posts + comments
     complete: bool = True
     failed: bool = False            # nothing at all could be read
     note: str = ""
 
+    @property
+    def label(self) -> str:
+        if self.role == "user":
+            return f"u/{self.subreddit}"
+        if self.role == "comments":
+            return f"r/{self.subreddit} comments"
+        return f"r/{self.subreddit}"
+
 
 class Match(BaseModel):
-    """A post that is about the topic, and why."""
+    """A post or comment that is about the topic, and why."""
 
     item: ContentItem
-    via: Literal["subreddit", "search"]
-    matched: str                    # the subreddit, or the terms that hit
+    via: Literal["subreddit", "search", "user"]
+    matched: str                    # the subreddit, the user, or the terms that hit
 
 
 class TopicResult(BaseModel):
     topic: str
     window_start: datetime
     window_end: datetime
-    matches: list[Match] = Field(default_factory=list)
+    matches: list[Match] = Field(default_factory=list)          # posts
+    comment_matches: list[Match] = Field(default_factory=list)  # comments
     reads: list[SubredditRead] = Field(default_factory=list)
 
     @property
@@ -86,7 +115,7 @@ class TopicResult(BaseModel):
 
     @property
     def notes(self) -> list[str]:
-        return [f"r/{r.subreddit}: {r.note}" for r in self.reads if r.note]
+        return [f"{r.label}: {r.note}" for r in self.reads if r.note]
 
 
 # --- archive item → ContentItem --------------------------------------------------
@@ -118,22 +147,30 @@ def to_item(raw: dict, body_chars: int = 10_000) -> ContentItem | None:
     )
 
 
-def comment_item(raw: dict, post_id: str, body_chars: int = 2_000) -> ContentItem | None:
-    """An archive comment as a ContentItem; None for deleted/removed ones."""
+def comment_item(raw: dict, post_id: str | None = None,
+                 body_chars: int = 2_000) -> ContentItem | None:
+    """An archive comment as a ContentItem; None for deleted/removed ones, or
+    one whose thread is unknown. *post_id* defaults to the comment's link_id."""
     cid = raw.get("id")
     body = raw.get("body")
     published = created(raw)
-    if not cid or published is None or not body or body in ("[deleted]", "[removed]"):
+    post_id = (post_id or str(raw.get("link_id") or "")).removeprefix("t3_")
+    if (not cid or not post_id or published is None or not body
+            or body in ("[deleted]", "[removed]")):
         return None
     permalink = raw.get("permalink") or ""
+    extra: dict = {"post_id": post_id}
+    if raw.get("link_title"):
+        extra["post_title"] = str(raw["link_title"])[:300]
     return ContentItem(
         source="reddit", item_id=str(cid), kind="comment",
-        url=f"https://reddit.com{permalink}" if permalink else "",
+        url=f"https://reddit.com{permalink}" if permalink
+            else f"https://reddit.com/comments/{post_id}/_/{cid}",
         author=str(raw.get("author") or "[unknown]"), text=str(body)[:body_chars],
         published_at=published, community=str(raw.get("subreddit") or ""),
         score=int(raw.get("score") or 0),
         parent_id=str(raw["parent_id"]) if raw.get("parent_id") else None,
-        extra={"post_id": post_id.removeprefix("t3_")},
+        extra=extra,
     )
 
 
@@ -186,6 +223,8 @@ class SubredditReader:
         self.cfg = cfg or PullConfig()
         self._listings: dict[str, _Listing] = {}
         self._peeks: dict[str, PagedRead] = {}
+        self._users: dict[tuple, tuple[list[dict], list[dict], SubredditRead]] = {}
+        self._comment_hits: dict[tuple, tuple[list[dict], list[tuple[datetime, datetime]], bool]] = {}
 
     # The newest page, once per subreddit and run: how busy is it?
     def _peek(self, sub: str, before: datetime) -> PagedRead:
@@ -219,8 +258,10 @@ class SubredditReader:
         key = sub.lower()
         cached = self._listings.get(key)
         if cached is None or before > cached.before or after < cached.requested_after:
-            read = self.client.posts(subreddit=sub, after=after, before=before,
-                                     max_items=self.cfg.max_scan)
+            read = self._recovering(
+                lambda a, b, n, delays=None: self.client.posts(
+                    subreddit=sub, after=a, before=b, max_items=n, retry_delays=delays),
+                after, before, self.cfg.max_scan)
             if not read.ok and not read.items:
                 return [], False, f"could not be read: {read.error or f'HTTP {read.status}'}"
             times = [t for t in (created(i) for i in read.items) if t is not None]
@@ -240,6 +281,128 @@ class SubredditReader:
             note = (f"read back to {cached.covered_from:%Y-%m-%d %H:%M} only"
                     + (f" ({cached.error})" if cached.error else ""))
         return items, complete, note
+
+    def _recovering(self, read_fn: Callable[..., PagedRead], after: datetime,
+                    before: datetime, max_items: int) -> PagedRead:
+        """A paged read, and if the archive cut it short (not the cap), one
+        slower pass from where it stopped: its timeouts come in bursts, and
+        waiting them out recovers most reads."""
+        read = read_fn(after, before, max_items)
+        if read.complete or read.capped or not self.cfg.recovery_delays:
+            return read
+        times = [t for t in (created(i) for i in read.items) if t is not None]
+        resume = min(times) if times else before
+        logger.info("Archive read cut short (%s); one slower pass from %s",
+                    read.error, f"{resume:%Y-%m-%d %H:%M}")
+        more = read_fn(after, resume, max_items - len(read.items), self.cfg.recovery_delays)
+        known = {str(i.get("id")) for i in read.items}
+        items = read.items + [i for i in more.items if str(i.get("id")) not in known]
+        return PagedRead(status=read.status if read.ok or not more.ok else more.status,
+                         items=items, complete=more.complete, error=more.error,
+                         pages=read.pages + more.pages, capped=more.capped)
+
+    def user(self, name: str, after: datetime, before: datetime) -> tuple[list[dict], list[dict], SubredditRead]:
+        """A user's posts and comments in [after, before), read once per run."""
+        key = (name.lower(), after, before)
+        if key not in self._users:
+            posts = self._recovering(
+                lambda a, b, n, delays=None: self.client.posts(
+                    author=name, after=a, before=b, max_items=n, retry_delays=delays),
+                after, before, self.cfg.user_max_items)
+            comments = self._recovering(
+                lambda a, b, n, delays=None: self.client.comment_search(
+                    author=name, after=a, before=b, max_items=n, retry_delays=delays),
+                after, before, self.cfg.user_max_items)
+            notes = []
+            for what, read in (("posts", posts), ("comments", comments)):
+                if read.capped:
+                    notes.append(f"{what} stopped at the {self.cfg.user_max_items:,} cap")
+                elif not read.complete:
+                    notes.append(f"{what} cut short: {read.error or f'HTTP {read.status}'}")
+            failed = not posts.items and not comments.items and not (posts.ok or comments.ok)
+            self._users[key] = (posts.items, comments.items, SubredditRead(
+                subreddit=name, role="user", method="none" if failed else "listing",
+                posts_read=len(posts.items) + len(comments.items),
+                complete=posts.complete and comments.complete, failed=failed,
+                note="; ".join(notes)))
+        return self._users[key]
+
+    def _comment_slice(self, sub: str, query: str, after: datetime, before: datetime,
+                       ) -> tuple[list[dict], list[tuple[datetime, datetime]], bool]:
+        """One slice of a comment text search. The archive times out on a
+        long span of a busy subreddit, so a span it cuts short is halved and
+        each half tried again, down to *comment_min_days* (the last try there
+        gets the slower recovery pass) or until the slice has used its
+        *comment_split_reads*. Returns (items, spans left unread, capped)."""
+        items: list[dict] = []
+        gaps: list[tuple[datetime, datetime]] = []
+        capped = False
+        budget = self.cfg.comment_split_reads
+        floor = timedelta(days=self.cfg.comment_min_days)
+        todo = [(after, before)]
+        while todo:
+            a, b = todo.pop(0)
+            small = (b - a) <= floor
+            want = self.cfg.comment_max_items - len(items)
+            if want <= 0:
+                capped = True
+                break
+            if small or budget <= 0:
+                read = self._recovering(
+                    lambda x, y, n, delays=None: self.client.comment_search(
+                        subreddit=sub, body=query, after=x, before=y, max_items=n,
+                        retry_delays=delays), a, b, want)
+            else:
+                read = self.client.comment_search(subreddit=sub, body=query, after=a,
+                                                  before=b, max_items=want)
+            items += read.items
+            capped = capped or read.capped
+            if read.complete or read.capped:
+                continue
+            times = [t for t in (created(i) for i in read.items) if t is not None]
+            rest = (a, min(times) if times else b)          # newest first: the gap is older
+            if small or budget <= 0 or rest[1] <= rest[0]:
+                gaps.append(rest)
+                continue
+            mid = rest[0] + (rest[1] - rest[0]) / 2
+            logger.info("Comment search r/%s '%s' timed out over %s–%s; trying halves",
+                        sub, query, f"{rest[0]:%Y-%m-%d}", f"{rest[1]:%Y-%m-%d}")
+            todo = [(mid, rest[1]), (rest[0], mid), *todo]
+            budget -= 2
+        gaps.sort()
+        return items, gaps, capped
+
+    def comment_hits(self, sub: str, terms: list[str], after: datetime,
+                     before: datetime) -> tuple[list[dict], SubredditRead]:
+        """Comments in *sub* over [after, before) whose text the archive finds
+        for any of *terms*, slice by slice. Matched locally afterwards."""
+        found: dict[str, dict] = {}
+        unread: list[str] = []
+        capped = False
+        attempted = 0
+        for term in terms:
+            query = term.lstrip("$")
+            for start, end in _slices(after, before, self.cfg.comment_chunk_days):
+                attempted += 1
+                ckey = (sub.lower(), query.lower(), start, end)
+                if ckey not in self._comment_hits:
+                    self._comment_hits[ckey] = self._comment_slice(sub, query, start, end)
+                items, gaps, hit_cap = self._comment_hits[ckey]
+                for it in items:
+                    found.setdefault(str(it.get("id")), it)
+                capped = capped or hit_cap
+                if gaps:
+                    unread.append(f"'{query}' {gaps[0][0]:%Y-%m-%d}–{gaps[-1][1]:%Y-%m-%d}")
+        note = ""
+        if unread:
+            note = (f"comment search failed for {len(unread)} of {attempted} slices "
+                    f"({', '.join(unread[:3])}{'…' if len(unread) > 3 else ''})")
+        elif capped:
+            note = f"comment search stopped at the {self.cfg.comment_max_items:,} cap for a term"
+        failed = bool(unread) and len(unread) == attempted
+        return list(found.values()), SubredditRead(
+            subreddit=sub, role="comments", method="none" if failed else "search",
+            posts_read=len(found), complete=not unread and not capped, failed=failed, note=note)
 
     def search(self, sub: str, terms: list[str], after: datetime,
                before: datetime) -> tuple[list[dict], str, bool, str]:
@@ -274,7 +437,10 @@ class SubredditReader:
             if budget <= 0:
                 unread.append(f"{start:%Y-%m-%d}–{end:%Y-%m-%d}")
                 continue
-            read = self.client.posts(subreddit=sub, after=start, before=end, max_items=budget)
+            read = self._recovering(
+                lambda a, b, n, delays=None: self.client.posts(
+                    subreddit=sub, after=a, before=b, max_items=n, retry_delays=delays),
+                start, end, budget)
             budget -= len(read.items)
             for it in read.items:
                 found.setdefault(str(it.get("id")), it)
@@ -324,25 +490,55 @@ def pull_topics(
         if shared > 1 and reader.affordable(name, a, b):
             reader.listing(name, a, b)
 
-    results: list[TopicResult] = []
-    for topic, after, before in topics:
-        result = TopicResult(topic=topic.name, window_start=after, window_end=before)
-        seen: set[str] = set()
+    return [_pull_one(reader, topic, after, before, cfg) for topic, after, before in topics]
+
+
+def _pull_one(reader: SubredditReader, topic: Topic, after: datetime, before: datetime,
+              cfg: PullConfig) -> TopicResult:
+    """One topic's posts and comments, from reads the reader may already hold."""
+    result = TopicResult(topic=topic.name, window_start=after, window_end=before)
+    seen: set[str] = set()
+    seen_comments: set[str] = set()
+
+    def add_post(it: dict, sub: str) -> None:
+        item = to_item(it, cfg.body_chars)
+        if item is None or item.item_id in seen:
+            return
+        m = topic.match(item.community or sub, item.full_text, item.author)
+        if m is not None:
+            seen.add(item.item_id)
+            result.matches.append(Match(item=item, via=m[0], matched=m[1]))
+
+    def add_comment(it: dict) -> None:
+        item = comment_item(it, body_chars=cfg.comment_chars)
+        if item is None or item.item_id in seen_comments:
+            return
+        m = topic.match_comment(item.community, item.text, item.author)
+        if m is not None:
+            seen_comments.add(item.item_id)
+            result.comment_matches.append(Match(item=item, via=m[0], matched=m[1]))
+
+    for sub in topic.subreddits():
+        raw, read = _read_for_topic(reader, topic, sub, after, before)
+        result.reads.append(read)
+        for it in raw:
+            add_post(it, sub)
+    for name in topic.users:
+        posts, comments, read = reader.user(name, after, before)
+        result.reads.append(read)
+        for it in posts:
+            add_post(it, str(it.get("subreddit") or ""))
+        for it in comments:
+            add_comment(it)
+    if topic.match_comments and topic.terms:
         for sub in topic.subreddits():
-            raw, read = _read_for_topic(reader, topic, sub, after, before)
+            raw, read = reader.comment_hits(sub, topic.terms, after, before)
             result.reads.append(read)
             for it in raw:
-                item = to_item(it, cfg.body_chars)
-                if item is None or item.item_id in seen:
-                    continue
-                m = topic.match(item.community or sub, item.full_text)
-                if m is None:
-                    continue
-                seen.add(item.item_id)
-                result.matches.append(Match(item=item, via=m[0], matched=m[1]))
-        logger.info("%s: %d posts matched (%s)", topic.name, len(result.matches), result.status)
-        results.append(result)
-    return results
+                add_comment(it)
+    logger.info("%s: %d posts, %d comments matched (%s)", topic.name,
+                len(result.matches), len(result.comment_matches), result.status)
+    return result
 
 
 def pull_topic(topic: Topic, after: datetime, before: datetime, client: ArchiveClient,

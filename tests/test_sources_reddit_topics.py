@@ -77,7 +77,7 @@ def test_an_ordinary_ticker_counts_on_its_own():
 def test_topic_cleans_names_and_rejects_unusable_specs():
     t = Topic(name="x", terms=[" a  b ", "a b"], search_subreddits=["r/Stocks", "/r/stocks", "RKLB"])
     assert t.terms == ["a b"] and t.search_subreddits == ["Stocks", "RKLB"]
-    with pytest.raises(ValueError, match="reads no subreddits"):
+    with pytest.raises(ValueError, match="reads nothing"):
         Topic(name="x", terms=["a"])
     with pytest.raises(ValueError, match="no terms"):
         Topic(name="x", search_subreddits=["stocks"])
@@ -107,3 +107,29 @@ def test_names_are_slugs():
     with pytest.raises(ValueError, match="carbon-composites"):
         validate_name("Carbon Composites")
     assert slugify("Carbon Composites!") == "carbon-composites"
+
+
+def test_users_are_cleaned_and_a_user_only_topic_is_valid():
+    t = Topic(name="t", users=["u/Analyst", "/u/analyst", "@other", " "])
+    assert t.users == ["Analyst", "other"] and t.subreddits() == []
+
+
+def test_the_strongest_evidence_wins_own_then_user_then_search():
+    t = Topic(name="t", terms=["Neutron"], own_subreddits=["RKLB"],
+              search_subreddits=["stocks"], users=["analyst"])
+    assert t.match("RKLB", "anything", "analyst") == ("subreddit", "RKLB")
+    assert t.match("stocks", "Neutron soon", "analyst") == ("user", "u/analyst: Neutron")
+    assert t.match("stocks", "Neutron soon", "someone") == ("search", "Neutron")
+    assert t.match("cats", "Neutron soon", "someone") is None
+    assert t.match("cats", "nothing", "analyst") is None          # terms still apply to users
+
+
+def test_a_comment_counts_by_term_in_any_topic_subreddit_or_by_user():
+    t = Topic(name="t", terms=["Neutron"], own_subreddits=["RKLB"], users=["analyst"])
+    assert t.match_comment("RKLB", "Neutron update") == ("search", "Neutron")
+    assert t.match_comment("RKLB", "great launch") is None        # own ≠ every comment
+    assert t.match_comment("cats", "Neutron update") is None
+    assert t.match_comment("cats", "Neutron update", "analyst") == ("user", "u/analyst: Neutron")
+    s = stock_topic("ON", ["ON", "ON Semiconductor"], [], ["stocks"])
+    assert not s.match_comments
+    assert s.term_hits("turn it ON") == [] and s.term_hits("$ON beat") == ["ON"]
