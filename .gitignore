@@ -196,6 +196,7 @@ data/*.db
 !data/snapshots.db
 !data/fintwit.db
 !data/reddit.db
+!data/substack.db
 # Transient SQLite WAL/shared-memory sidecars — never track
 data/*.db-wal
 data/*.db-shm

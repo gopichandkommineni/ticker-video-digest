@@ -50,6 +50,7 @@ broken".
 | **Yahoo Finance** (via the `yfinance` library) | Daily prices, volume, company info, earnings dates | Free, no key |
 | **ApeWisdom** | How often each stock is mentioned on Reddit | Free, no key |
 | **Arctic Shift** | An archive of actual Reddit posts | Free, no key |
+| **Substack** | Newsletter posts about each stock, and from newsletters you follow | Free, no key |
 | **FRED** (St. Louis Fed) | Real-economy data: unemployment, CPI, yield curve | Free, needs a key |
 | **Congressional disclosures** | Politicians' stock trades | Free |
 | **Claude** (Anthropic) | The written market thesis | Paid, needs a key |
@@ -152,6 +153,12 @@ mid-session, and after the close.
 
 All the workflows share a lock called `db-writer`, so two jobs can never write
 the database at the same time. A second job waits its turn instead.
+
+Reddit, Substack and tweets each have their own daily job and their own
+database file (`reddit.db`, `substack.db`, `fintwit.db`), separate from the
+main refresh, so a problem with one of them never holds up the prices and
+signals. The full list of jobs is in
+[`.github/workflows/README.md`](../../.github/workflows/README.md).
 
 ## Where the secrets live
 

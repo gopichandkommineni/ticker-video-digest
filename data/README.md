@@ -2,7 +2,7 @@
 
 > ## ⚠️ Read this before you touch anything here
 >
-> `snapshots.db`, `fintwit.db` and `reddit.db` are **live production data**,
+> `snapshots.db`, `fintwit.db`, `reddit.db` and `substack.db` are **live production data**,
 > all **committed into git**. Robots update them on a schedule and push the
 > result to `main`.
 >
@@ -16,8 +16,9 @@
 | File | Size | Holds | Written by | Committed? |
 |---|---|---|---|---|
 | `snapshots.db` | ~20 MB | The dashboard's data | `daily_refresh.yml`, 4× every weekday | **Yes** |
-| `fintwit.db` | ~36 MB | The tweet archive | `fintwit-daily.yml`, nightly | **Yes** |
+| `fintwit.db` | **not present** — emptied 2026-12-16 | The tweet archive | `fintwit-daily.yml`, nightly (currently paused) | **Yes** |
 | `reddit.db` | small (kept small on purpose) | Reddit posts + top comments per stock | `reddit_ingest.yml`, daily | **Yes** |
+| `substack.db` | small (kept small on purpose) | Substack newsletter posts per stock | `substack_ingest.yml`, daily | **Yes** |
 | `digests.db` | small | Your YouTube digest history | `./run digest RKLB`, when you run it | No — git-ignored |
 
 All are **SQLite** databases: a complete database inside one ordinary file.
@@ -56,6 +57,21 @@ Created by the first run of `reddit_ingest.yml`. Design and limits:
 
 Old and quiet posts are deleted automatically so the file stays small enough
 to commit every day.
+
+## What's inside `substack.db`
+
+Created by the first run of `substack_ingest.yml`. Design and limits:
+[docs/specs/substack-ingestion-v1.md](../docs/specs/substack-ingestion-v1.md).
+
+| Table | Holds |
+|---|---|
+| `posts` | One row per Substack post: title, subtitle, link, date, free or paid, likes, comments, Substack's preview, and the text (full when free, the preview when paid) |
+| `post_tickers` | Which stock each post is about, how it was found (a search for the stock, or a newsletter you follow) and what in the post matched |
+| `publications` | The newsletters, and which ones you follow |
+| `runs` | One row per ingestion run: what it read and whether it worked |
+
+Posts older than 180 days, and search results that turn out to be about no
+stock in the universe, are deleted automatically.
 
 ## What's inside `snapshots.db`
 

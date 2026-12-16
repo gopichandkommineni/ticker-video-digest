@@ -1,0 +1,20 @@
+# Substack newsletters to read every day, whatever they write about.
+#
+# The daily Substack job (`substack_ingest.yml`) reads every recent post from
+# each newsletter below and links it to any stock in the universe it mentions.
+# It ALSO searches Substack for every stock, so you don't need to list a
+# newsletter just to see its posts about a stock — list the writers you trust
+# and never want to miss. Followed newsletters get a ⭐ on the dashboard.
+#
+# Each entry is the writer's @handle — the part after "@" in their profile
+# address, substack.com/@handle. Don't know it? Look it up:
+#
+#     ./run substack find "asymmetrical bets"
+#
+# and copy the handle it prints. `note` is just for you.
+#
+# See docs/specs/substack-ingestion-v1.md.
+
+publications: []
+#  - handle: doomberg
+#    note: "Energy & macro"

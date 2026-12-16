@@ -42,6 +42,13 @@ cmd_help() {
                        Write the daily Reddit brief on THIS computer with your
                        Claude subscription, whenever it's on. (Also: check,
                        status, run, uninstall.)
+    ./run substack find "doomberg"
+                       Look up a Substack newsletter's handle, to add it to
+                       config/substack_publications.yaml. Changes nothing.
+    ./run substack RKLB
+                       What Substack wrote about a stock lately, into a
+                       THROWAWAY local database (the real one fills itself
+                       on GitHub every day).
 
   New to the project? Start with README.md, then docs/start-here/.
 
@@ -148,11 +155,27 @@ cmd_subreddits() {
   "$PY" -m casino_dashboard.jobs.subreddit_find "$@"
 }
 
+cmd_substack() {
+  need_venv
+  [ $# -gt 0 ] || die "Try:  ./run substack find \"doomberg\"   or   ./run substack RKLB"
+  # The shared config wants these keys set to import; Substack never uses them.
+  export YOUTUBE_API_KEY="${YOUTUBE_API_KEY:-unused}" ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-unused}"
+  if [ "$1" = "find" ]; then
+    "$PY" -m casino_dashboard.jobs.substack_ingest "$@"
+    return
+  fi
+  bold "Reading what Substack wrote about $*…"
+  echo "Writes to data/local-substack.db — never to the real data/substack.db."
+  echo
+  SUBSTACK_DB_PATH="data/local-substack.db" "$PY" -m casino_dashboard.jobs.substack_ingest "$@"
+}
+
 cmd_clean() {
   bold "Cleaning caches and throwaway files…"
   find . -name '__pycache__' -type d -not -path './.venv/*' -prune -exec rm -rf {} + 2>/dev/null || true
   rm -rf .pytest_cache .ruff_cache
   rm -f data/local-test.db data/local-test.db-wal data/local-test.db-shm
+  rm -f data/local-substack.db
   ok "Clean. (Your .venv, your data, and your .env were left alone.)"
 }
 
@@ -168,6 +191,7 @@ case "${1:-help}" in
   clean)      shift; cmd_clean "$@" ;;
   subreddits) shift; cmd_subreddits "$@" ;;
   reddit-brief) shift; exec bash scripts/reddit_brief_local.sh "$@" ;;
+  substack)   shift; cmd_substack "$@" ;;
   help|-h|--help) cmd_help ;;
   *) printf '\033[31mUnknown command: %s\033[0m\n' "$1"; cmd_help; exit 1 ;;
 esac

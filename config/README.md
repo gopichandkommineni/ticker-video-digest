@@ -23,6 +23,7 @@ nesting, `#` starts a comment.
 | `etf_mapping.yaml` | Which ETFs represent each theme | You, by hand |
 | `star_traders.yaml` | Which politicians to track individually | You, by hand |
 | `ticker_subreddits.yaml` | Which subreddits to read per stock, plus a general list | The Subreddits page, jobs, or you |
+| `substack_publications.yaml` | Substack newsletters to read every day (by @handle) | You, by hand — `./run substack find "name"` looks up a handle |
 | `ticker_company_names.yaml` | Ticker → company name cache | A job writes it; a pure speed-up |
 
 Step-by-step recipes for each are in

@@ -348,3 +348,15 @@ def load_reddit_digests(ticker: str, days: int = 7) -> list:
     from core.social_media.reddit.digest import load_recent  # noqa: PLC0415
 
     return load_recent(ticker, days=days)
+
+
+@st.cache_data(ttl=3600)
+def load_substack_posts(ticker: str, days: int = 30) -> list[dict]:
+    """Substack posts about *ticker* from the last *days* days, newest first.
+
+    Reads data/substack.db read-only (it is written by the daily Substack job);
+    returns [] when there is no post yet.
+    """
+    from core.social_media.substack.db import load_recent  # noqa: PLC0415
+
+    return load_recent(ticker, days=days)

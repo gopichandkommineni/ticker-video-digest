@@ -133,6 +133,52 @@ back**. Add or remove them with the Subreddits page as above.
 
 ---
 
+## Follow a Substack newsletter *(an edit)*
+
+Every day the robots search Substack for each stock and show what they find on
+its **Ticker Detail** page, under **What Substack is saying**. That already
+covers newsletters you've never heard of. To make sure a writer you trust is
+**never missed**, add them to your followed list. Their posts get a ⭐.
+
+**1. Find the newsletter's handle.** In a terminal, inside the project folder:
+
+```bash
+./run substack find "doomberg"
+```
+
+You'll see something like:
+
+```
+Substack writers matching "doomberg":
+
+  handle: doomberg                     Doomberg — Doomberg
+          Energy, finance, and the economy-at-large.
+```
+
+The handle is also the part after `@` in the writer's profile address,
+`substack.com/@doomberg`.
+
+**2. Add it** to `config/substack_publications.yaml`. Replace
+`publications: []` with a list, one handle per line:
+
+```yaml
+publications:
+  - handle: doomberg
+    note: "Energy & macro"     # optional, just for you
+```
+
+**3. Commit and push** the file. The next daily run (2:40am US Eastern) reads
+the newsletter's recent posts and links each one to every stock it mentions.
+
+Paid posts show 🔒 and only Substack's free preview: the project has no
+subscriptions and doesn't get around paywalls.
+
+To see what Substack says about one stock right now, without waiting:
+`./run substack RKLB`. It writes to a throwaway file
+(`data/local-substack.db`), never the real data.
+
+---
+
 ## Add a note, catalyst, or red flag for a stock *(an edit)*
 
 Open [`config/manual_notes.yaml`](../../config/manual_notes.yaml):
