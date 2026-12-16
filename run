@@ -38,6 +38,12 @@ cmd_help() {
     ./run subreddits RKLB
                        Which subreddits discuss a stock? Ranked by evidence,
                        compared with the current map. Changes nothing.
+    ./run reddit find "carbon fiber"
+                       Which subreddits discuss ANY topic. Changes nothing.
+    ./run reddit pull --name carbon --terms "carbon fiber" --in Composites,RKLB --days 365
+                       Pull a topic's posts + top comments once, into a
+                       THROWAWAY local database, and list the top posts.
+                       (Also: export, topics, add, follow, unfollow, remove.)
     ./run reddit-brief install
                        Write the daily Reddit brief on THIS computer with your
                        Claude subscription, whenever it's on. (Also: check,
@@ -155,6 +161,16 @@ cmd_subreddits() {
   "$PY" -m casino_dashboard.jobs.subreddit_find "$@"
 }
 
+cmd_reddit() {
+  need_venv
+  [ $# -gt 0 ] || { "$PY" -m core.sources.reddit --help; return; }
+  case "$1" in
+    add|follow|unfollow|remove|find|-h|--help) ;;
+    *) echo "Writes to data/local-reddit.db — never to the real data/reddit.db." ;;
+  esac
+  REDDIT_DB_PATH="${REDDIT_DB_PATH:-data/local-reddit.db}" "$PY" -m core.sources.reddit "$@"
+}
+
 cmd_substack() {
   need_venv
   [ $# -gt 0 ] || die "Try:  ./run substack find \"doomberg\"   or   ./run substack RKLB"
@@ -176,6 +192,7 @@ cmd_clean() {
   rm -rf .pytest_cache .ruff_cache
   rm -f data/local-test.db data/local-test.db-wal data/local-test.db-shm
   rm -f data/local-substack.db
+  rm -f data/local-reddit.db data/local-reddit.db-wal data/local-reddit.db-shm
   ok "Clean. (Your .venv, your data, and your .env were left alone.)"
 }
 
@@ -190,6 +207,7 @@ case "${1:-help}" in
   refresh)    shift; cmd_refresh "$@" ;;
   clean)      shift; cmd_clean "$@" ;;
   subreddits) shift; cmd_subreddits "$@" ;;
+  reddit)     shift; cmd_reddit "$@" ;;
   reddit-brief) shift; exec bash scripts/reddit_brief_local.sh "$@" ;;
   substack)   shift; cmd_substack "$@" ;;
   help|-h|--help) cmd_help ;;

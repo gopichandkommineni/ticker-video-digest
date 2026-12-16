@@ -17,7 +17,7 @@
 |---|---|---|---|---|
 | `snapshots.db` | ~20 MB | The dashboard's data | `daily_refresh.yml`, 4× every weekday | **Yes** |
 | `fintwit.db` | **not present** — emptied 2026-12-16 | The tweet archive | `fintwit-daily.yml`, nightly (currently paused) | **Yes** |
-| `reddit.db` | small (kept small on purpose) | Reddit posts + top comments per stock | `reddit_ingest.yml`, daily | **Yes** |
+| `reddit.db` | small (kept small on purpose) | Reddit posts + top comments per stock and per topic | `reddit_ingest.yml`, daily; `reddit_pull.yml` when *save* is ticked | **Yes** |
 | `substack.db` | small (kept small on purpose) | Substack newsletter posts per stock | `substack_ingest.yml`, daily | **Yes** |
 | `digests.db` | small | Your YouTube digest history | `./run digest RKLB`, when you run it | No — git-ignored |
 
@@ -42,21 +42,25 @@ robot) writing the same file will conflict.
 
 ## What's inside `reddit.db`
 
-Created by the first run of `reddit_ingest.yml`. Design and limits:
-[docs/specs/reddit-ingestion-v1.md](../docs/specs/reddit-ingestion-v1.md).
+Written by `reddit_ingest.yml` (every stock plus followed topics, daily) and
+`reddit_pull.yml` (one topic, when *save* is ticked). Design and limits:
+[docs/specs/reddit-topics-v2.md](../docs/specs/reddit-topics-v2.md).
 
 | Table | Holds |
 |---|---|
 | `posts` | One row per Reddit post: title, text, score, comment count |
 | `post_tickers` | Which stock each post was collected for, and how (own subreddit or search) |
+| `topics` | Every topic pulled — a stock (`$RKLB`) or a named one (`carbon-composites`) — with its definition |
+| `item_topics` | Which posts belong to which topic, and how (own subreddit, or which terms matched) |
+| `topic_pulls` | Every pull of a topic: window, once or daily, status, and what couldn't be read |
 | `post_scores` | How each post's score changed over time |
 | `comments` | Top comments on busy posts, with what each one replied to |
 | `runs` | One row per ingestion run: what it read and whether it worked |
 | `digests` | The daily per-stock Reddit brief: summary, mood, status |
 | `insights` | Each day's insights per stock, with links to their source posts |
 
-Old and quiet posts are deleted automatically so the file stays small enough
-to commit every day.
+Old and quiet stock posts are deleted automatically so the file stays small
+enough to commit every day. Posts of named topics are kept.
 
 ## What's inside `substack.db`
 
@@ -80,7 +84,7 @@ stock in the universe, are deleted automatically.
 | `ticker_snapshots` | One row per stock per day: open, high, low, close, volume |
 | `signals` | Computed numbers: returns, RSI, distance from high/low |
 | `social_mentions` | Reddit mention counts over time |
-| `reddit_posts` | Actual post titles and text |
+| `reddit_posts` | Old Reddit post copies — no longer written (posts live in `reddit.db`) |
 | `ticker_metadata` | Company name, market cap, next earnings date |
 | `news_items` | Headlines per stock |
 | `sector_heat` | Theme-level rollups |
@@ -130,7 +134,9 @@ Never against the real file. Use:
 ```
 
 which copies `snapshots.db` to **`data/local-test.db`** and writes there.
-`.gitignore` already ignores every `.db` in this folder *except* the two
+Likewise `./run reddit …` writes **`data/local-reddit.db`** and
+`./run substack …` writes **`data/local-substack.db`**.
+`.gitignore` already ignores every `.db` in this folder *except* the
 production ones, so a throwaway copy can't be committed by accident.
 
 ## If you modified a production file by mistake

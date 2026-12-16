@@ -21,8 +21,8 @@ women's rugby league, "Quanta" a science magazine, "Eaton" a person.
 import re
 from collections.abc import Iterable
 
-from core.social_media.reddit.ingest.pipeline import short_company_name
-from core.social_media.reddit.subreddit_match import _COMMON_WORD_TICKERS
+from core.sources.text import COMMON_WORD_TICKERS as _COMMON_WORD_TICKERS
+from core.sources.text import short_company_name
 
 # Trailing words dropped to get a name's core ("Coinbase Global" → "Coinbase").
 _GENERIC_TAIL = {

@@ -15,7 +15,7 @@ started there: pick the workflow → **Run workflow**.
 | `daily_refresh.yml` | 2am, 9am, 1pm, 5pm ET (weekdays; 2am at weekends) | **The important one.** Downloads prices, social mentions, metadata, ETF flows and congress trades; recomputes every signal; commits `data/snapshots.db` back to `main`. |
 | `fintwit-daily.yml` | 2am ET daily | Fetches yesterday's tweets for every tracked handle into `data/fintwit.db`. |
 | `substack_ingest.yml` | 2:40am ET daily | Collects Substack newsletter posts for every stock into `data/substack.db`: a search per stock, plus every recent post from the newsletters in `config/substack_publications.yaml`. Paid posts are kept as headline + free preview. No key needed. Can be started by hand for chosen stocks. |
-| `reddit_ingest.yml` | 3am ET daily | Collects Reddit posts and the top comments on busy ones, for every stock, into `data/reddit.db` — then writes the daily digest (a brief + linked insights per stock, by Claude on your subscription via the `CLAUDE_CODE_OAUTH_TOKEN` secret, or by Gemini's free tier via `GEMINI_API_KEY`). |
+| `reddit_ingest.yml` | 3am ET daily | Collects Reddit posts and the top comments on notable ones, for every stock **and every topic followed in `config/reddit_topics.yaml`**, into `data/reddit.db` — then writes the daily digest (a brief + linked insights per stock, by Claude on your subscription via the `CLAUDE_CODE_OAUTH_TOKEN` secret, or by Gemini's free tier via `GEMINI_API_KEY`). |
 
 The four daily-refresh times track the US trading day: overnight (market
 closed), pre-market (before the 9:30am open), mid-session, and after the 4pm
@@ -28,7 +28,7 @@ close.
 | `youtube_digest.yml` | Read what YouTube said about one stock, and print the thread in the run's Summary tab. 💸 Costs money. |
 | `fintwit-backfill.yml` | Fill in tweet history for one or more handles. 💸 Costs money. |
 | `fintwit-schedule.yml` | Pause or resume the nightly tweet ingest. |
-| `reddit_scrape.yml` | Read every post in named subreddits, or search Reddit by keyword. Full results are uploaded as a JSON file on the run page. Read-only. |
+| `reddit_pull.yml` | **Reddit — Pull a Topic**: the posts and top comments about any topic (a config topic, or terms + subreddits you type), over any window. The top posts show in the Summary tab; the full export (Markdown + JSON) is the `reddit-pull` artifact. Writes nothing unless you tick *save*, which commits `data/reddit.db`. |
 
 Not every job has a workflow. Run these by hand (see `src/casino_dashboard/README.md`
 and `scripts/README.md`): the subreddit tools (`./run subreddits`,
@@ -96,14 +96,17 @@ code. To add or rotate one: repository **Settings** → **Secrets and variables*
 → **Actions**.
 
 Currently used: `ANTHROPIC_API_KEY`, `YOUTUBE_API_KEY`, `FINNHUB_API_KEY`,
-`FMP_API_KEY`, `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USERNAME`,
-`REDDIT_PASSWORD`, `APIFY_TOKEN`, `GETXAPI_KEY`, `TWITTERAPI_IO_KEY`, and for the
+`FMP_API_KEY`, `GETXAPI_KEY`, `TWITTERAPI_IO_KEY`, and for the
 Reddit digest `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscription login made with
 `claude setup-token`; not an API key) or `GEMINI_API_KEY`.
 
-Non-secret settings (like `REDDIT_BACKEND`, `REDDIT_DIGEST_LLM`,
+Non-secret settings (like `REDDIT_DIGEST_LLM`,
 `REDDIT_DIGEST_CLAUDE_MODEL` or `REDDIT_DIGEST_MODEL`) are *variables*, on the same page
 under a different tab.
+
+No longer read by anything, safe to delete from Settings if they're there:
+`REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `REDDIT_USERNAME`,
+`REDDIT_PASSWORD`, `APIFY_TOKEN` (secrets) and `REDDIT_BACKEND` (variable).
 
 ---
 

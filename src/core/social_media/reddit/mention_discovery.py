@@ -31,12 +31,10 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field
 
 from core.social_media.reddit import arctic_shift_client as arctic
-from core.social_media.reddit.ingest.pipeline import (
-    _noisy_ticker,
-    short_company_name,
-    ticker_keywords,
-)
-from core.social_media.reddit.scrape import _keyword_pattern
+from core.sources.text import noisy_ticker as _noisy_ticker
+from core.sources.text import short_company_name
+from core.sources.text import term_pattern as _keyword_pattern
+from core.sources.text import ticker_terms as ticker_keywords
 
 logger = logging.getLogger(__name__)
 

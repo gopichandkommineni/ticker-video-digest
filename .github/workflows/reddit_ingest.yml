@@ -1,15 +1,19 @@
 name: Reddit — Daily Ingest
 
-# Collects Reddit posts (and the top comments on busy ones) for every stock
-# into data/reddit.db, then commits that file. For each stock it reads the
-# subreddits in config/ticker_subreddits.yaml and searches the general list for
-# the ticker and company name. See docs/specs/reddit-ingestion-v1.md.
+# Collects Reddit posts (and the top comments on notable ones) into
+# data/reddit.db, then commits that file. Two kinds of topic, one pull:
+#   - every stock in the universe: its own subreddits from
+#     config/ticker_subreddits.yaml, plus the general list searched for its
+#     ticker and company name;
+#   - every topic with `follow: true` in config/reddit_topics.yaml.
+# See docs/specs/reddit-topics-v2.md (the source: src/core/sources/reddit/).
 #
-# Source: Arctic Shift, a free public Reddit archive (~1–2 day lag), reachable
-# from the runner. No credentials needed.
+# Source: Arctic Shift, a free public Reddit archive (a few hours' lag),
+# reachable from the runner. No credentials needed.
 #
-# Each run re-reads the last few days so posts and scores the archive filled
-# in late are picked up; the first run reads a week.
+# Each topic is read from its last successful pull, less a 3-day overlap, so
+# posts and scores the archive filled in late are picked up; a new stock reads
+# a week, a new followed topic its `first_days`.
 #
 # Then the daily digest: per stock, a short brief of the chatter and a list of
 # insights linked to their posts, shown on the Ticker Detail page
@@ -27,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       tickers:
-        description: "Only these stocks, comma-separated (blank = whole universe)"
+        description: "Only these stocks, comma-separated (blank = whole universe + followed topics)"
         required: false
         default: ""
 
@@ -50,9 +54,7 @@ jobs:
     timeout-minutes: 300
 
     env:
-      # Placeholders keep core.config importable; ingestion never calls them.
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
       REDDIT_INGEST_TICKERS: ${{ github.event.inputs.tickers }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       REDDIT_DIGEST_MODEL: ${{ vars.REDDIT_DIGEST_MODEL }}

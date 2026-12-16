@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from core.social_media.reddit import error_log
+from core.sources import error_log
 
 
 @pytest.fixture(autouse=True)
@@ -51,18 +51,16 @@ def test_an_unwritable_log_never_breaks_the_run(tmp_path, monkeypatch):
 
 def test_ingest_report_shows_the_reasons():
     from casino_dashboard.jobs.reddit_ingest import render
-    from core.social_media.reddit.ingest import IngestReport
-    from datetime import datetime, timezone
+    from core.sources.reddit import DailyReport
     error_log.record("arctic_shift", 422, "Timeout", subreddit="stocks", query="RKLB")
-    rep = IngestReport(run_id=1, status="partial", window_start=datetime.now(tz=timezone.utc),
-                       days_back=7, tickers=1)
-    out = "\n".join(render(rep, set()))
+    rep = DailyReport(run_id=1, status="partial")
+    out = "\n".join(render(rep))
     assert "### Why calls failed (1)" in out and "| arctic_shift | 422 | Timeout | 1 |" in out
 
 
 def test_digest_failures_are_recorded(tmp_path):
     from core.social_media.reddit.digest import DigestConfig, GeminiError, run_digest
-    from core.social_media.reddit.ingest import db
+    from core.sources.reddit import store as db
     from datetime import datetime, timedelta, timezone
     now = datetime.now(tz=timezone.utc)
     path = tmp_path / "r.db"

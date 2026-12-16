@@ -1,96 +1,138 @@
 # Reddit data — local runbook
 
-How to pull Reddit data: discover which subreddits belong to each stock, save
-that map, and pull posts + mention signal into the database.
+How to get Reddit content: pull the posts and comments about **any topic** — a
+stock, a product, a technology — once or every day; find the subreddits where
+a topic is discussed; keep the stock → subreddit map; and run the daily jobs.
+Design: [reddit-topics-v2](../specs/reddit-topics-v2.md).
 
-> **⚠️ Reddit closed the direct paths (2026).** Reddit shut down its public JSON
-> API and put remaining access behind Cloudflare, so direct fetches — even
-> browser-impersonated, even via residential proxy — are unreliable, and new API
-> app creation is gated. The code therefore uses **managed data sources** that
-> aren't subject to Reddit's block:
+> **Where the posts come from.** Reddit closed its public API in 2026, so
+> everything reads **Arctic Shift** (`arctic-shift.photon-reddit.com`), a free
+> public archive of Reddit. No keys, works from a laptop and from GitHub
+> Actions. What to expect from it:
 >
-> - **Arctic Shift** (default, **free**) — the community archive API
->   (`arctic-shift.photon-reddit.com`). Powers subreddit discovery *and* full
->   post pulling. Not reddit.com, so no Cloudflare/IP block; works locally and in
->   CI. Tradeoff: ~1–2 day data lag, community uptime.
-> - **Apify** (optional, paid) — managed scraper for **intraday-fresh** full
->   posts. Set `APIFY_TOKEN` and the pull uses it instead.
-> - **ApeWisdom** (free) — aggregated mention counts + velocity, incl. a
->   per-subreddit breakdown, already wired into the daily refresh.
+> - Posts appear a few hours after they're written; scores fill in later.
+> - Listing a subreddit's posts by date is reliable. Text search is not: it
+>   often times out on big subreddits and is refused across all of Reddit. The
+>   pull lists wherever it can, and says what it couldn't read.
+> - About 1 request in 3 answers "Timeout. Maybe slow down a bit"; every call
+>   is retried, and failures are counted in the run report.
 >
-> The direct client (public JSON / PRAW / proxy) remains a fallback but is no
-> longer reliable on its own — select it only with `REDDIT_BACKEND=direct`.
-
-## 0. Choose a backend
-
-The pull auto-selects: **`APIFY_TOKEN` set → Apify; else → Arctic Shift (free).**
-Force one with `REDDIT_BACKEND=arctic_shift|apify|direct`.
-
-- **Free, works today (recommended)** → set nothing. Arctic Shift powers
-  discovery + posts; ApeWisdom runs in the daily refresh for live velocity.
-- **Need this-week's posts** → add an [Apify](https://apify.com) token.
+> **ApeWisdom** (free) separately gives mention counts per stock in the daily
+> refresh.
 
 ## 1. One-time setup
 
 ```bash
-cd ticker-video-digest
-
-# Python 3.11+ virtualenv
-python3.11 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-
-# Editable install — after this, `python -m casino_dashboard...` needs no PYTHONPATH
-pip install -e ".[dev]"
+./run setup
 ```
 
-## 2. Create `.env` (repo root — gitignored)
+No keys are needed for anything Reddit except the digest's LLM (§5d).
+
+## 2. Pull a topic — the research loop
+
+**Step 1 — where is it discussed?** Changes nothing:
 
 ```bash
-cat > .env <<'EOF'
-ANTHROPIC_API_KEY=placeholder
-YOUTUBE_API_KEY=placeholder
-
-# Reddit API credentials — REQUIRED (see below). Reddit now blocks the
-# unauthenticated public API, so without these you get 0 results.
-REDDIT_CLIENT_ID=your_client_id
-REDDIT_CLIENT_SECRET=your_client_secret
-# Optional but recommended for a "script" app — full user (password) grant:
-REDDIT_USERNAME=your_reddit_username
-REDDIT_PASSWORD=your_reddit_password
-EOF
+./run reddit find "carbon fiber" "carbon composite" --seed RKLB
 ```
 
-`ANTHROPIC_API_KEY` / `YOUTUBE_API_KEY` are required only so `config.py` imports;
-the Reddit code never calls them, so **placeholders are fine** for those two.
+```
+Subreddits for: carbon fiber, carbon composite  (last 30 days)
 
-### Getting the Reddit credentials (required)
+verdict    subreddit                      members  read match  share  via
+focused    r/Composites                     5,755   35    12    34%  name
+            · Carbon fiber layup on a mold …
+discusses  r/RKLB                          41,800  500     4     1%  seed
+…
+Suggested pull (check the list first):
+  ./run reddit pull --name carbon-fiber --terms "carbon fiber,carbon composite" --in Composites,RKLB --days 365
+```
 
-Reddit 403-blocks the unauthenticated JSON API for essentially all IPs now, so
-authenticated access is the only reliable path:
+*focused* subreddits are about the topic: pass them with `--own` and every
+post there counts. *discusses* ones mention it among much else: pass them
+with `--in` and only posts that mention a term count.
 
-1. Go to <https://www.reddit.com/prefs/apps> and **create another app…**.
-2. Choose type **script**.
-3. Set redirect uri to `http://localhost:8080` (unused, but required).
-4. After creating, copy:
-   - the **client id** (the string just under the app name) → `REDDIT_CLIENT_ID`
-   - the **secret** → `REDDIT_CLIENT_SECRET`
-5. `REDDIT_USERNAME` / `REDDIT_PASSWORD` are the Reddit account that owns the app.
-   With them, the client uses the full user (password) grant; without them it
-   uses read-only app-only OAuth (also fine for searching).
-
-`client_id` + `client_secret` alone is enough to start; add username/password if
-read-only mode is rejected. Authenticated OAuth talks to `oauth.reddit.com`,
-which is **not** IP-blocked — so it works locally *and* from GitHub Actions.
-
-## 3. Smoke test — confirm live Reddit access
+**Step 2 — pull it once.** Into a throwaway local database
+(`data/local-reddit.db`); prints what was read and the top posts:
 
 ```bash
-python -m casino_dashboard.jobs.reddit_smoke_test RKLB ASTS
+./run reddit pull --name carbon-composites \
+    --terms "carbon fiber,carbon composite,composite" \
+    --in Composites,CarbonFiber,RKLB,aerospace --days 365 --export carbon.md
 ```
 
-Expect a table with **non-zero** post counts. If everything is `0` with
-`403 Blocked` in the logs, your IP is blocked too — stop and see
-[Optional: cloud / authenticated](#optional-cloud--authenticated).
+(`--own Composites,CarbonFiber` instead would count every post there.)
+
+```
+## Reddit pull — carbon-composites ⚠️ partial
+
+Window: 2025-12-16 → 2026-12-16 09:06 UTC
+Posts about the topic: **548** (548 new, 0 already stored) · comments saved: 100
+
+| Subreddit | Role | Read by | Posts read | Complete |
+| r/Composites | search | listing | 401 | yes |
+| r/CarbonFiber | search | listing | 945 | yes |
+| r/RKLB | search | listing | 2875 | yes |
+| r/aerospace | search | mixed | 3000 | no |
+
+Incomplete:
+- r/aerospace: text search refused and listing incomplete for 2 of 13 slices (2025-12-21–2026-01-20, …)
+
+Top posts:
+ 1. ▲720   💬55   r/RKLB: Rocket Lab on a posting spree on twitter
+ 2. ▲362   💬14   r/CarbonFiber: Carbon fiber Charizard
+ …
+```
+
+(A real run, 2026-12-16, about 10 minutes.) Choose terms that are specific
+enough: a bare word like "composite" also matches posts that mention it in
+passing.
+
+`⚠️ partial` means some of a subreddit couldn't be read (the "Incomplete"
+lines say which months and why); what was read is stored. Options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--days N` | 90 | How far back |
+| `--top N` | 10 | Posts listed (and in `--export`) |
+| `--comments N` | 10 | Comments per post in the export |
+| `--comments-on N` | 10 | Fetch comments for the top N posts |
+| `--ticker T` | — | A stock: `T` alone only counts as `$T` when it's an everyday word (ON, PATH) |
+| `--max-scan N` | 3000 | Posts read per subreddit before switching to text search |
+| `--export FILE` | — | `.md` or `.json`: the top posts with their comments |
+
+**Step 3 — export for analysis**, any time later, from what's stored:
+
+```bash
+./run reddit export carbon-composites --top 10 --out carbon.md
+./run reddit export carbon-composites --all --format json --out carbon.json
+./run reddit export carbon-composites --days 30 --sort comments
+```
+
+The Markdown reads top to bottom: each post's text, then its top comments,
+with why it matched. That file is what goes to the analysis step.
+
+**Without a laptop:** Actions → **Reddit — Pull a Topic** → Run workflow. Same
+inputs; the export is on the run page as the `reddit-pull` artifact. Tick
+*save* to keep the posts in the real `data/reddit.db`.
+
+## 3. Follow a topic daily
+
+Topics live in `config/reddit_topics.yaml` (edit it by hand, or):
+
+```bash
+./run reddit add carbon-composites --terms "carbon fiber,carbon composite" \
+    --own Composites,CarbonFiber --in RKLB,aerospace --first-days 90
+./run reddit follow carbon-composites      # the daily job pulls it
+./run reddit unfollow carbon-composites
+./run reddit topics                        # what's configured, what's stored
+./run reddit pull carbon-composites --days 365   # pull a config topic once
+```
+
+**Commit `config/reddit_topics.yaml`** — the daily job reads it from `main`.
+A followed topic's first daily pull reads `first_days` back; after that each
+run continues from the last successful pull, re-reading 3 days. Its posts are
+never pruned.
 
 ## 4. Discover subreddits and save the map
 
@@ -259,91 +301,24 @@ Tuning lives in `DiscoveryConfig`. A ticker that is an everyday word (PATH,
 ON, AG) only counts a post that says `$PATH` or the company name, as in
 ingestion.
 
-## 5. Pull Reddit posts into the DB
+## 5. Daily ingestion into `reddit.db`
+
+**`reddit_ingest.yml`** runs daily. It pulls **every stock in the universe**
+(its mapped subreddits, plus the general list searched for its ticker and
+company name) and **every followed topic**, saves top comments on the notable
+posts, trims old stock posts, and commits `data/reddit.db`.
+
+Run it by hand. It writes to a scratch file, never the real one:
 
 ```bash
-# Specific tickers:
-python -m casino_dashboard.jobs.reddit_refresh RKLB ASTS IONQ OKLO
-
-# ...or the whole universe:
-python -m casino_dashboard.jobs.reddit_refresh
-```
-
-Uses each ticker's mapped subreddits (falls back to the default finance subs for
-unmapped tickers) and writes to `data/snapshots.db`.
-
-Tuning:
-
-```bash
-REDDIT_POSTS_PER_TICKER=50 python -m casino_dashboard.jobs.reddit_refresh RKLB
-```
-
-## 5b. Scrape a subreddit, or search Reddit by keyword
-
-`reddit_scrape` reads posts on demand. It uses Arctic Shift, needs no keys, and
-works from a laptop or from the **Reddit Scrape** workflow in the Actions tab.
-
-**Read whole subreddits:** every post in the window, with no text filter. Use
-this for a stock's own community, where a post like "BlueBird launch news" is
-about the stock even though it never says "ASTS".
-
-```bash
-python -m casino_dashboard.jobs.reddit_scrape subreddit ASTSpaceMobile RKLB
-python -m casino_dashboard.jobs.reddit_scrape subreddit wallstreetbets --days 1 --sort comments
-```
-
-**Search by keyword:** posts that mention any of the keywords. It searches all
-of Reddit, or only the subreddits you name with `--subreddits`. Each result is
-re-checked as a whole word: an all-capitals keyword like `PATH` has to appear
-in capitals (`PATH` or `$PATH`), so "career path" and "Paired-Path" don't count.
-Other keywords, like `rocket lab`, match in any case.
-
-```bash
-python -m casino_dashboard.jobs.reddit_scrape search "rocket lab" RKLB Neutron
-python -m casino_dashboard.jobs.reddit_scrape search '$ASTS' --subreddits wallstreetbets,stocks
-```
-
-If the archive refuses a Reddit-wide search, the report says so and searches
-wallstreetbets, stocks, investing, options and StockMarket instead.
-
-Options for both modes:
-
-| Option | Default | Meaning |
-|---|---|---|
-| `--days N` | 7 | How far back to look |
-| `--limit N` | 25 | Posts returned after ranking |
-| `--sort` | `top` | `top` (score), `new` (date) or `comments` (comment count) |
-| `--comments N` | 0 | Also pull each post's top N comments. This is where a daily discussion thread's content is. |
-| `--json PATH` | — | Save the full result (whole post bodies and comments) as JSON |
-| `--save --ticker T` | — | Store the posts in `data/snapshots.db` under ticker T. Don't commit that file (see below). |
-
-The command prints a table (score, comments, age, subreddit, title) and then
-each post's opening text and top comments. For example:
-
-```
-## Reddit scrape — r/ASTSpaceMobile
-Last 7d · sorted by top · 25 posts
-| # | Score | Comments | Age | Subreddit | Title |
-| 1 | 112 | 521 | 2d | r/ASTSpaceMobile | AST SpaceMobile - $ASTS - Daily Discussion Thread |
-…
-```
-
-## 5c. Daily ingestion into `reddit.db`
-
-The scheduled way to collect Reddit: **`reddit_ingest.yml`** runs daily. For every
-stock it reads the subreddits in the map, searches the general list for the
-ticker and company name, saves the top comments on busy posts, and commits
-`data/reddit.db`. Design and limits: [reddit-ingestion-v1](../specs/reddit-ingestion-v1.md).
-
-Run it by hand against a scratch file (never commit a local `reddit.db`):
-
-```bash
-REDDIT_DB_PATH=/tmp/reddit.db python -m casino_dashboard.jobs.reddit_ingest RKLB ASTS
+REDDIT_DB_PATH=data/local-reddit.db python -m casino_dashboard.jobs.reddit_ingest RKLB ASTS
+REDDIT_DB_PATH=data/local-reddit.db python -m casino_dashboard.jobs.reddit_ingest --days 2 RKLB
 ```
 
 It prints a report: posts new vs re-seen, comments saved, rows pruned, file
-size, a per-stock table, and a "Problems" list (e.g. `archive unreachable`).
-A run that stored nothing exits with code 1.
+size, a per-topic table, and an "Incomplete or failed" list with each
+subreddit that couldn't be fully read and why. A run that got nothing done
+exits with code 1. (`./run reddit daily` pulls only the followed topics.)
 
 ## 5d. The daily digest (LLM brief per stock)
 
@@ -471,51 +446,43 @@ A push that keeps failing usually means git's GitHub login expired: run
 ## 6. Verify what landed
 
 ```bash
-sqlite3 data/snapshots.db "SELECT COUNT(*) AS posts FROM reddit_posts;"
-sqlite3 data/snapshots.db "SELECT ticker, subreddit, score, substr(title,1,50) \
-  FROM reddit_posts ORDER BY score DESC LIMIT 15;"
+./run reddit topics
+./run reddit export '$RKLB' --days 3 --top 5
 ```
 
 ## ⚠️ Committing the database
 
-`data/snapshots.db` is **production data**, normally committed only by the daily
-GitHub Action. A local run can overwrite good production rows with a partial
-result. Prefer committing only `config/ticker_subreddits.yaml`. If you must
-commit the DB, `git pull` first, run a full refresh, verify it's a superset, and
-avoid pushing while a scheduled refresh (2am/9am/1pm/5pm ET) is running.
+`data/reddit.db` (and `data/snapshots.db`) are **production data**, committed
+only by the GitHub workflows. `./run reddit` writes `data/local-reddit.db`,
+which git ignores. Commit config files (`config/reddit_topics.yaml`,
+`config/ticker_subreddits.yaml`), never a database from your laptop. To keep a
+pull in the real database, run the **Reddit — Pull a Topic** workflow with
+*save* ticked.
 
-## Optional: cloud / authenticated
+## Optional settings
 
-Set any of these in `.env` (local) or as repo Secrets/Variables (Actions):
-
-| Variable | Purpose | Where to get it |
-|----------|---------|-----------------|
-| `REDDIT_BACKEND` | Force a backend: `arctic_shift` (free default), `apify`, or `direct`. | n/a |
-| `APIFY_TOKEN` | Enables the Apify managed scraper (intraday-fresh full posts). When set, the pull uses Apify. | apify.com → Settings → Integrations → API token |
-| `APIFY_REDDIT_ACTOR` | Which Apify actor to run (default `trudax~reddit-scraper`). | Apify Store (`username~actor-name`) |
-| `APIFY_REDDIT_INPUT` | Optional JSON to override the actor input; use `{query}` for the ticker. | your chosen actor's input schema |
-| `APEWISDOM_SUBREDDITS` | Comma-separated subreddit filters for the per-subreddit breakdown (default WSB/stocks/investing/options/stockmarket). | n/a |
-| `REDDIT_CLIENT_ID` / `REDDIT_CLIENT_SECRET` / `REDDIT_USERNAME` / `REDDIT_PASSWORD` | Authenticated PRAW (`REDDIT_BACKEND=direct`). Requires a Reddit app, whose creation is currently gated. | `reddit.com/prefs/apps` → "script" app |
-
-> **Note:** the credential-less direct scraping path (public JSON + browser
-> impersonation + proxy) was removed — Reddit killed that endpoint, so it could
-> never work. Access now goes through Arctic Shift (free) or Apify (paid).
-
-When `REDDIT_CLIENT_ID`/`SECRET` are set, the scraper auto-upgrades to
-authenticated PRAW; otherwise it uses the public JSON API.
+| Variable | Purpose |
+|----------|---------|
+| `REDDIT_DB_PATH` | Where the Reddit database is (default `data/reddit.db`; `./run reddit` uses `data/local-reddit.db`) |
+| `REDDIT_TOPICS_PATH` | Another topics file instead of `config/reddit_topics.yaml` |
+| `REDDIT_INGEST_TICKERS` | Daily ingestion: only these stocks (comma-separated) |
+| `REDDIT_ERROR_LOG` | Also append every failed outside call to this file |
+| `APEWISDOM_SUBREDDITS` | Subreddit filters for ApeWisdom's per-subreddit breakdown |
+| `APIFY_TOKEN` | Kept for the (unwired) Apify client; nothing uses it today |
 
 ## Command reference
 
 | Command | What it does | Writes |
 |---------|--------------|--------|
-| `python -m casino_dashboard.jobs.reddit_smoke_test [TICKERS…]` | Live probe; prints post counts | nothing |
 | `python -m casino_dashboard.jobs.subreddit_discovery_run [QUERIES…] [--save]` | Discover + rank subreddits; `--save` writes the map | `config/ticker_subreddits.yaml` (with `--save`) |
 | `python -m casino_dashboard.jobs.subreddit_catalog_run --fetch-only --out DIR` | Phase 1: dump every subreddit + subscriber count | `DIR/` |
 | `python -m casino_dashboard.jobs.subreddit_catalog_run --from-catalog CSV [--save]` | Phase 2: filter that dump → stock subs → per-stock subs (no network) | `config/ticker_subreddits.yaml` (with `--save`), `DIR/` (with `--out`) |
 | `python -m casino_dashboard.jobs.subreddit_resolve company "NAME" [--save \| --pick A,B]` | Find a company's subreddits; save the confident ones or your picks | `config/ticker_subreddits.yaml` (with `--save`/`--pick`) |
 | `python -m casino_dashboard.jobs.subreddit_resolve add NAME [--ticker T \| --general]` | Add a subreddit: filed under the stock its name/description match, else the general list; `--ticker`/`--general` decide it yourself | `config/ticker_subreddits.yaml` |
 | `python -m casino_dashboard.jobs.reddit_digest [TICKERS…]` | Daily LLM brief + linked insights per stock (Claude Code CLI on a subscription, or `GEMINI_API_KEY`) | `digests`, `insights` in `data/reddit.db` |
-| `python -m casino_dashboard.jobs.reddit_ingest [TICKERS…]` | Daily ingestion: posts + top comments per stock | `data/reddit.db` (or `REDDIT_DB_PATH`) |
-| `python -m casino_dashboard.jobs.reddit_refresh [TICKERS…]` | Pull posts into the DB (Reddit only) | `data/snapshots.db` |
-| `python -m casino_dashboard.jobs.reddit_scrape subreddit SUBS… [--comments N]` | Every post in whole subreddits, ranked | nothing (`--json PATH`, `--save --ticker T` optional) |
-| `python -m casino_dashboard.jobs.reddit_scrape search KEYWORDS… [--subreddits A,B]` | Keyword search, whole-word matched, ranked | nothing (`--json PATH`, `--save --ticker T` optional) |
+| `python -m casino_dashboard.jobs.reddit_ingest [TICKERS…] [--days N]` | Daily ingestion: every stock + every followed topic | `data/reddit.db` (or `REDDIT_DB_PATH`) |
+| `./run reddit find TERMS… [--seed A,B] [--days N]` | Which subreddits discuss a topic | nothing |
+| `./run reddit pull NAME` / `pull --name N --terms … --in … --own …` | Pull a topic once; print the top posts | `data/local-reddit.db` |
+| `./run reddit export NAME [--top N \| --all] [--out FILE]` | Top posts + comments as Markdown/JSON | the file |
+| `./run reddit topics \| add \| follow \| unfollow \| remove` | Manage `config/reddit_topics.yaml` | that file |
+| `./run reddit daily [--days N]` | Pull only the followed topics | `data/local-reddit.db` |

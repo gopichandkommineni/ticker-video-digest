@@ -2,8 +2,11 @@
 
 **Project:** Casino-Coherent Momentum Dashboard / Reddit
 **Date drafted:** 2026-09-27
-**Status:** Implemented (store, pipeline, daily workflow). Not yet run against
-the live archive. LLM analysis and a dashboard panel are v2 — see §8.
+**Status:** **Superseded** by [reddit-topics-v2](reddit-topics-v2.md)
+(2026-12-16): collection is now per *topic* (a stock is one kind), the code
+moved to `src/core/sources/reddit/`, and `scrape.py` / `ingest/pipeline.py`
+are gone. Kept for the reasoning behind the store and retention rules, which
+v2 keeps.
 
 ---
 

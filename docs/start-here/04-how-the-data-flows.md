@@ -69,19 +69,21 @@ reports success or failure into a summary you can read on GitHub:
 2. **Price snapshots** — download prices and volume for all 64.
 3. **Social mentions** — how much is each stock being talked about?
 4. **Social mentions (per-subreddit)** — the same, split by community.
-5. **Reddit posts** — pull actual post text for the most-discussed names.
-6. **Ticker metadata** — company name, market cap, next earnings date.
-7. **Manual notes** — load your hand-written notes from `config/manual_notes.yaml`.
-8. **Signals** — do the maths (see below).
-9. **ETF flows** — is money moving into the ETFs that represent each theme?
-10. **Deal log** — load the deals you recorded in `config/deal_log.yaml`.
-11. **Sector heat** — roll all of the above up from stocks to themes.
-12. **Congress data** — refresh politicians' disclosed trades.
-13. **User-added ticker retries** — retry stocks added via the Add Stocks page
+5. **Ticker metadata** — company name, market cap, next earnings date.
+6. **Manual notes** — load your hand-written notes from `config/manual_notes.yaml`.
+7. **Signals** — do the maths (see below).
+8. **ETF flows** — is money moving into the ETFs that represent each theme?
+9. **Deal log** — load the deals you recorded in `config/deal_log.yaml`.
+10. **Sector heat** — roll all of the above up from stocks to themes.
+11. **Congress data** — refresh politicians' disclosed trades.
+12. **User-added ticker retries** — retry stocks added via the Add Stocks page
     whose first download failed.
 
+(The actual text of Reddit posts is collected by its own daily job, into
+`data/reddit.db` — see below.)
+
 **Each stage is wrapped in its own error handler.** If ApeWisdom is down, that
-stage records a failure and the other twelve carry on. One broken source never
+stage records a failure and the other eleven carry on. One broken source never
 takes down the whole refresh — that's deliberate.
 
 ## Step 3 — What a "signal" actually is
@@ -111,7 +113,7 @@ One file: `data/snapshots.db`. Inside it, one table per kind of thing:
 | `ticker_snapshots` | One row per stock per day: open, high, low, close, volume |
 | `signals` | The computed numbers above |
 | `social_mentions` | Reddit mention counts over time |
-| `reddit_posts` | Actual post titles and text |
+| `reddit_posts` | Old Reddit post copies — no longer written (posts now live in `reddit.db`) |
 | `ticker_metadata` | Company name, market cap, earnings date |
 | `sector_heat` | Theme-level rollups |
 | `etf_flows`, `deal_log`, `manual_notes` | The money-flow and note inputs |
@@ -157,7 +159,10 @@ the database at the same time. A second job waits its turn instead.
 Reddit, Substack and tweets each have their own daily job and their own
 database file (`reddit.db`, `substack.db`, `fintwit.db`), separate from the
 main refresh, so a problem with one of them never holds up the prices and
-signals. The full list of jobs is in
+signals. The Reddit job collects posts and comments for every stock **and** for
+any topic you choose to follow (say, "carbon composites") — you can also pull
+a topic once, on demand, with `./run reddit pull` (see the
+[Reddit runbook](../runbooks/reddit-local-runbook.md)). The full list of jobs is in
 [`.github/workflows/README.md`](../../.github/workflows/README.md).
 
 ## Where the secrets live

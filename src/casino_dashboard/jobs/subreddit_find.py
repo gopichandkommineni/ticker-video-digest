@@ -27,7 +27,7 @@ from core.social_media.reddit.mention_discovery import (
     discover,
 )
 from core.social_media.reddit.resolver import load_general_subreddits, load_subreddit_map
-from core.social_media.reddit.scrape import DEFAULT_SEARCH_SUBREDDITS
+from core.sources.reddit.topics import DEFAULT_SEARCH_SUBREDDITS
 from casino_dashboard.jobs.subreddit_catalog_run import load_company_names
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

@@ -1,0 +1,27 @@
+# Reddit topics — what the Reddit source pulls, beyond the stocks in the
+# universe (those are built automatically from config/themes.yaml and
+# config/ticker_subreddits.yaml).
+#
+#   terms              words/phrases that mark a post as on-topic
+#   own_subreddits     every post there counts
+#   search_subreddits  only posts that mention a term count
+#   follow: true       pulled by the daily job (reddit_ingest.yml)
+#
+# Edit by hand or with `./run reddit add|follow|unfollow|remove`.
+# See docs/specs/reddit-topics-v2.md.
+
+topics:
+  carbon-composites:
+    label: Carbon composites (Neutron's airframe)
+    terms:
+    - carbon fiber
+    - carbon composite
+    - composite tank
+    - automated fiber placement
+    own_subreddits:
+    - Composites
+    - CarbonFiber
+    search_subreddits:
+    - RKLB
+    - RocketLab
+    - aerospace

@@ -63,20 +63,17 @@ the easiest part of the codebase to test.
 | File | Run by |
 |---|---|
 | `daily_refresh.py` | **The main one.** `daily_refresh.yml`, 4× every weekday |
-| `reddit_pull.py`, `reddit_refresh.py` | Called by the daily refresh |
-| `reddit_smoke_test.py` | By hand — only useful with Reddit API credentials (`REDDIT_CLIENT_ID`/`SECRET`); without them it finds nothing |
 | `subreddit_discovery_run.py` | Finds which subreddits discuss a stock |
 | `subreddit_match_run.py` | Matches subreddits to companies by name |
 | `subreddit_catalog_run.py` | Sweeps the archive for finance subreddits |
 | `subreddit_metrics.py` | Size and activity stats for named subreddits |
-| `reddit_scrape.py` | `reddit_scrape.yml` or by hand: read whole subreddits, or search Reddit by keyword |
-| `reddit_ingest.py` | `reddit_ingest.yml`, daily — Reddit posts and comments into `data/reddit.db` |
+| `reddit_ingest.py` | `reddit_ingest.yml`, daily — every stock (as a `$TICKER` topic) plus every followed topic in `config/reddit_topics.yaml`, through the Reddit source in `core/sources/reddit/`, into `data/reddit.db` |
 | `reddit_digest.py` | `reddit_ingest.yml`, daily after ingestion — the LLM brief + linked insights per stock |
 | `substack_ingest.py` | `substack_ingest.yml`, daily — Substack posts per stock into `data/substack.db`; `find "name"` looks up a newsletter's handle (`./run substack`) |
 | `subreddit_find.py` | By hand (`./run subreddits RKLB`): which subreddits discuss a stock, ranked by the share of posts that mention it, compared with the map. Read-only |
 | `subreddit_resolve.py` | By hand: find subreddits from a company name, or add one by name and have it filed under its stock (same as the Subreddits page) |
 
-`daily_refresh.py` runs thirteen stages, each individually error-handled so one
+`daily_refresh.py` runs twelve stages, each individually error-handled so one
 dead source can't kill the run. The stage list is in
 [docs/start-here/04-how-the-data-flows.md](../../docs/start-here/04-how-the-data-flows.md).
 

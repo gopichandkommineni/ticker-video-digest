@@ -19,7 +19,7 @@ from core.social_media.reddit.digest import (
     select_posts,
 )
 from core.social_media.reddit.digest import store
-from core.social_media.reddit.ingest import db
+from core.sources.reddit import store as db
 from casino_dashboard.jobs import reddit_digest as job
 from casino_dashboard.ui.components.reddit_digest import (
     header_markdown,

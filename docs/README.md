@@ -24,7 +24,7 @@ Read these in order. Written for a non-technical reader; ~30 minutes total.
 
 | Doc | When you need it |
 |---|---|
-| [Reddit data runbook](runbooks/reddit-local-runbook.md) | Anything Reddit-shaped: which subreddits map to which stock, how to pull posts, why the direct API no longer works |
+| [Reddit data runbook](runbooks/reddit-local-runbook.md) | Anything Reddit-shaped: pull any topic, find its subreddits, which subreddits map to which stock, the daily jobs |
 
 The scheduled jobs themselves are documented next to the code, in
 [`.github/workflows/README.md`](../.github/workflows/README.md).
@@ -40,7 +40,8 @@ was never finished — each one states its own status at the top.
 |---|---|---|
 | [Substack ingestion v1](specs/substack-ingestion-v1.md) | Implemented | Collecting Substack newsletter posts per stock — by search and from followed newsletters — into `substack.db`, on Ticker Detail |
 | [Reddit daily digest v1](specs/reddit-digest-v1.md) | Implemented | Per-stock LLM brief of Reddit chatter with linked insights, on Ticker Detail |
-| [Reddit ingestion v1](specs/reddit-ingestion-v1.md) | Implemented | Collecting Reddit posts and comment threads per stock into `reddit.db` |
+| [Reddit topics v2](specs/reddit-topics-v2.md) | Implemented | Pull Reddit posts + comments about **any** topic (a stock, a product, a technology) once or daily, into `reddit.db`, exported for analysis |
+| [Reddit ingestion v1](specs/reddit-ingestion-v1.md) | Superseded by v2 | Collecting Reddit posts and comment threads per stock into `reddit.db` |
 | [YouTube insight threads v2](specs/youtube-insight-threads-v2.md) | Spec | Corroboration counts, trusted channels, budgeted batch runs |
 | [YouTube insight threads v1](specs/youtube-insight-threads-v1.md) | Shipped | Reading YouTube commentary for a ticker and surfacing only what's new |
 | [Per-ticker page v2](specs/per-ticker-page-spec-v2.md) | Current | The Ticker Detail screen. Supersedes v1. |

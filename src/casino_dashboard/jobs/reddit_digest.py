@@ -31,7 +31,7 @@ import logging
 import os
 import sys
 
-from core.social_media.reddit import error_log
+from core.sources import error_log
 from core.social_media.reddit.digest import (
     ClaudeCliClient,
     DigestConfig,
