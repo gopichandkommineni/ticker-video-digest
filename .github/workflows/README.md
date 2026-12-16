@@ -1,6 +1,6 @@
 # `.github/workflows/` — the robots
 
-Seven automated jobs that GitHub runs for this project. They're why the dashboard
+Eight automated jobs that GitHub runs for this project. They're why the dashboard
 has fresh data without anyone pressing anything.
 
 Watch them in the **Actions** tab on GitHub. Anything with "manual" below is
@@ -14,6 +14,7 @@ started there: pick the workflow → **Run workflow**.
 |---|---|---|
 | `daily_refresh.yml` | 2am, 9am, 1pm, 5pm ET (weekdays; 2am at weekends) | **The important one.** Downloads prices, social mentions, metadata, ETF flows and congress trades; recomputes every signal; commits `data/snapshots.db` back to `main`. |
 | `fintwit-daily.yml` | 2am ET daily | Fetches yesterday's tweets for every tracked handle into `data/fintwit.db`. |
+| `substack_ingest.yml` | 2:40am ET daily | Collects Substack newsletter posts for every stock into `data/substack.db`: a search per stock, plus every recent post from the newsletters in `config/substack_publications.yaml`. Paid posts are kept as headline + free preview. No key needed. Can be started by hand for chosen stocks. |
 | `reddit_ingest.yml` | 3am ET daily | Collects Reddit posts and the top comments on busy ones, for every stock, into `data/reddit.db` — then writes the daily digest (a brief + linked insights per stock, by Claude on your subscription via the `CLAUDE_CODE_OAUTH_TOKEN` secret, or by Gemini's free tier via `GEMINI_API_KEY`). |
 
 The four daily-refresh times track the US trading day: overnight (market
@@ -59,7 +60,7 @@ reports everything as new again. Nothing breaks.
 
 ### The `db-writer` lock
 
-`data/snapshots.db` and `data/fintwit.db` are committed to git, so two
+`data/snapshots.db`, `data/fintwit.db`, `data/reddit.db` and `data/substack.db` are committed to git, so two
 workflows writing at once would produce conflicting commits. Every
 database-writing workflow declares:
 

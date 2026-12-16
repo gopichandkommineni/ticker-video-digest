@@ -74,6 +74,7 @@ often.**
 | `etf_mapping.yaml` | Which ETFs represent each theme (for the money-flow signal) |
 | `star_traders.yaml` | Which politicians to track individually |
 | `ticker_subreddits.yaml` | Which subreddits to read for each stock (auto-generated, hand-editable) |
+| `substack_publications.yaml` | Substack newsletters to read every day, by @handle (you fill it in) |
 | `ticker_company_names.yaml` | Ticker → company name cache. Purely a speed-up. |
 
 🔒 `themes.yaml` is a **protected file** — see the bottom of this page.
@@ -88,6 +89,7 @@ file; nothing to install or run.
 | `snapshots.db` | The dashboard's data: prices, signals, social mentions, congress trades. ~20 MB. |
 | `fintwit.db` | The separate tweet archive. ~36 MB. |
 | `reddit.db` | Reddit posts and top comments per stock, collected daily. Kept small. |
+| `substack.db` | Substack newsletter posts per stock, collected daily. Kept small. |
 
 Both are **committed into git**, which is unusual for data but deliberate: it's
 how the automated job hands fresh results to the deployed dashboard. Both are

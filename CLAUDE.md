@@ -29,7 +29,7 @@ Read `docs/README.md` first — it indexes everything. The structure is:
 
 `./run` at the repo root wraps the common commands (`setup`, `dashboard`,
 `test`, `check`, `market`, `digest`, `threads`, `refresh`, `clean`,
-`subreddits`, `reddit-brief`). Prefer
+`subreddits`, `reddit-brief`, `substack`). Prefer
 teaching it over raw commands in user-facing docs.
 
 ## Subsystems
@@ -41,7 +41,7 @@ All importable code lives under `src/` in four packages:
   Entrypoints are `app.py` and `pages/` at the repo root.
 - **`core`** (`src/core/`) — shared substrate imported by both the dashboard
   and the YouTube feature: `models`, `config`, `cache`, and the `market/` +
-  `social_media/` data sources.
+  `social_media/` data sources (Reddit, Substack, X).
 - **`ticker_digest`** (`src/ticker_digest/`) — the **YouTube insight threads**
   feature (`sources`, `quality`, `youtube_client`, `transcripts`, `analyzer`,
   `novelty`, `thread`, `store`, `pipeline`, and the `ticker`/`threads` CLI
@@ -82,6 +82,7 @@ Non-package trees: **`research/`** (one-off probes + committed run outputs),
 - pydantic v2 — structured LLM output schemas
 - SQLite (stdlib sqlite3) — `data/snapshots.db` (dashboard),
   `data/fintwit.db` (FinTwit), `data/reddit.db` (Reddit posts + comments),
+  `data/substack.db` (Substack newsletter posts),
   `data/digests.db` (YouTube threads,
   git-ignored), plus transcript/metadata caching
 - praw / tweepy — social scrapers
@@ -96,12 +97,12 @@ src/fintwit/            # tweet ingestion: orchestration/ storage/ tweet_sources
 app.py                  # Streamlit dashboard entrypoint (root)
 pages/                  # Streamlit dashboard pages 00–07
 config/                 # themes.yaml (canonical universe), etf_mapping, star_traders, ...
-data/                   # snapshots.db + fintwit.db + reddit.db (version-controlled prod data)
+data/                   # snapshots.db + fintwit.db + reddit.db + substack.db (version-controlled prod data)
 scripts/                # operational + one-time migration scripts
 research/               # one-off probes + committed run outputs
 docs/                   # start-here/ runbooks/ specs/ research/ archive/
 tests/                  # pytest suite (mirrors the packages above)
-run                     # task runner: ./run setup|dashboard|test|check|market|digest|threads|refresh|clean|subreddits|reddit-brief
+run                     # task runner: ./run setup|dashboard|test|check|market|digest|threads|refresh|clean|subreddits|reddit-brief|substack
 .env.example            # every supported env var, documented
 pyproject.toml
 README.md
@@ -162,7 +163,7 @@ must surface this clearly.
 - `data/snapshots.db` is the production database and is version-controlled.
 - The Action commits `data/snapshots.db` back to `main` automatically after each run.
 - Local runs of the refresh job are for testing only — **DO NOT commit
-  `data/snapshots.db`, `data/fintwit.db` or `data/reddit.db` from a local sandbox run** (it will
+  `data/snapshots.db`, `data/fintwit.db`, `data/reddit.db` or `data/substack.db` from a local sandbox run** (it will
   overwrite production data with incomplete/test results).
 - One sanctioned exception: the owner's local Reddit digest
   (`./run reddit-brief`, `scripts/reddit_brief_local.sh`) pushes

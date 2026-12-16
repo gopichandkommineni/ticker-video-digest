@@ -13,7 +13,7 @@ from this repository** — that's what makes it safe for everyone to depend on.
 | `cache.py` | Saves slow answers to disk so they aren't fetched twice |
 | `models.py` | Data shapes shared across packages (Pydantic models) |
 | `market/` | Market-wide indicators and the Reality Score |
-| `social_media/` | Reddit and X clients |
+| `social_media/` | Reddit, Substack and X clients |
 
 ## `market/` — the Market Reality Check
 
@@ -43,7 +43,7 @@ works on market data alone.
 The Claude thesis is cached by a hash of the indicator snapshot, so reloading
 the page costs nothing until the underlying numbers change.
 
-## `social_media/` — Reddit and X
+## `social_media/` — Reddit, Substack and X
 
 | File | Does |
 |---|---|
@@ -56,6 +56,9 @@ the page costs nothing until the underlying numbers change.
 | `reddit/scrape.py` | Read every post in a subreddit, or search by keyword (whole-word matched), ranked, optionally with top comments. A search the archive refuses is retried day by day, then by reading the subreddit's posts |
 | `reddit/error_log.py` | **Why outside calls failed**: every refused/failed archive or digest-LLM call with the service's own reason and what was asked; grouped into run reports, optionally appended to `REDDIT_ERROR_LOG` |
 | `reddit/client.py` | Direct Reddit API via `praw`. Mostly historical — see below. |
+| `substack/client.py` | Reads substack.com: search posts, look up a writer by @handle, list their posts, fetch a post's text. Undocumented endpoints, read defensively. Free, no key. |
+| `substack/matching.py` | Which stocks a post is really about (`$TICKER`, `(TICKER)`, the bare ticker unless it is an everyday word, the company name) |
+| `substack/db.py`, `substack/pipeline.py` | **Daily collection into `data/substack.db`**: a search per stock plus every post from the followed newsletters, texts, linking, trimming. See `docs/specs/substack-ingestion-v1.md` |
 | `reddit/subreddit_discovery.py` | Which subreddits discuss a given stock? |
 | `reddit/subreddit_match.py` | Match subreddits to companies by name |
 | `reddit/subreddit_catalog.py` | Sweep the archive for finance subreddits |
