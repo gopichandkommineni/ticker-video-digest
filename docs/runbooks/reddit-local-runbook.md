@@ -112,7 +112,46 @@ long windows and many subreddits:
 ```
 
 It prints a table of what it read from each subreddit or user (how many
-posts, and whether it got all of them), then the top posts.
+posts, and whether it got all of them), then the top posts:
+
+```
+## Reddit pull — carbon-composites ✅ ok
+
+Window: 2025-12-16 → 2026-12-16 14:25 UTC
+
+Posts about the topic: **1368** (1368 new, 0 already stored) · top comments fetched: 100
+
+| Read | What counts | Items read | Complete |
+|---|---|---|---|
+| r/Composites | every post | 400 | yes |
+| r/CarbonFiber | every post | 945 | yes |
+| r/RKLB | posts that mention a term | 2876 | yes |
+| r/aerospace | posts that mention a term | 3111 | yes |
+
+Top posts:
+ 1. ▲720   💬55   r/RKLB: Rocket Lab on a posting spree on twitter
+ 2. ▲362   💬14   r/CarbonFiber: Carbon fiber Charizard
+ 3. ▲282   💬23   r/CarbonFiber: starting VS now
+ …
+10. ▲170   💬92   r/CarbonFiber: What's the biggest misconception people have about carbon fiber?
+
+_Aggregated public commentary from Reddit, for research. Not investment advice._
+
+Stored in data/local-reddit.db. Export: python -m core.sources.reddit export carbon-composites --since 2025-12-16
+Wrote carbon.md (10 posts)
+### Why calls failed (1)
+
+| Source | Status | Reason | Times | Example |
+|---|---|---|---|---|
+| arctic_shift | 422 | Timeout. Maybe slow down a bit | 1 | endpoint=posts/search, subreddit=aerospace, after=2025-12-16 14:25, before=2026-07-12 05:08 |
+```
+
+(A real run, 2026-12-16, paths shortened; about 10 minutes for a year across four
+subreddits.) Note the last table: the archive timed out once on
+r/aerospace, the slower second pass read the rest, and the run still ends
+`✅ ok` with every subreddit `Complete: yes`. "Why calls failed" lists every
+refused call, recovered or not; only a `⚠️ partial` row means something is
+missing.
 
 Choose terms that are specific enough: a bare word like "composite" also
 matches posts that mention it in passing.
