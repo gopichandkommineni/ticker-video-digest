@@ -1,4 +1,5 @@
-"""Exporting a topic for the analysis layer: top posts with their comments.
+"""Exporting a topic for the analysis layer: top posts with their comments,
+and the top comments elsewhere that are about the topic.
 
 Reads reddit.db only. `build` returns a `TopicExport` (normalized
 `ContentItem`s), written as JSON for programs or Markdown for reading or
@@ -24,9 +25,20 @@ DISCLAIMER = ("Aggregated public commentary from Reddit, for research. "
 
 class ExportPost(BaseModel):
     post: ContentItem
-    via: str                     # 'subreddit' | 'search'
+    via: str                     # 'subreddit' | 'user' | 'search'
     matched: str
     comments: list[ContentItem] = Field(default_factory=list)
+
+
+class ExportComment(BaseModel):
+    """A comment about the topic — it mentions a term, or a followed user wrote
+    it — with the thread it is in."""
+
+    comment: ContentItem
+    via: str                     # 'search' | 'user'
+    matched: str
+    thread_title: str = ""
+    thread_url: str = ""
 
 
 class TopicExport(BaseModel):
@@ -38,6 +50,8 @@ class TopicExport(BaseModel):
     sort: SortOrder = "top"
     posts_total: int = 0                 # matched posts in the window
     posts: list[ExportPost] = Field(default_factory=list)
+    comments_total: int = 0              # matched comments in the window
+    comments: list[ExportComment] = Field(default_factory=list)
     last_pull: dict | None = None        # status and notes of the latest pull
     disclaimer: str = DISCLAIMER
 
@@ -61,22 +75,40 @@ def _comment_item(row: sqlite3.Row, subreddit: str) -> ContentItem:
     )
 
 
+def _matched_comment(row: sqlite3.Row) -> ExportComment:
+    item = _comment_item(row, row["thread_subreddit"] or "")
+    return ExportComment(
+        comment=item, via=row["via"], matched=row["matched"],
+        thread_title=row["thread_title"] or "",
+        thread_url=row["thread_url"] or f"https://reddit.com/comments/{row['post_id']}",
+    )
+
+
 def build(
     conn: sqlite3.Connection, topic: str, *, since: datetime | None = None,
     until: datetime | None = None, top: int | None = 10, comments: int = 10,
-    sort: SortOrder = "top",
+    sort: SortOrder = "top", top_comments: int | None = None,
 ) -> TopicExport:
-    """The topic's posts in the window, ranked, each with its top comments.
-    *top* None exports every post."""
+    """The topic's posts in the window, ranked, each with its top comments;
+    then its matched comments, ranked the same way. *top* None exports every
+    post (and every matched comment); *top_comments* defaults to *top*."""
     meta = conn.execute("SELECT * FROM topics WHERE name=?", (topic,)).fetchone()
     rows = store.topic_posts(conn, topic, since=since, until=until)
     by_id = {r["post_id"]: r for r in rows}
     ranked = rank((_post_item(r) for r in rows), sort)
     chosen = ranked if top is None else ranked[:top]
     last = conn.execute(
-        "SELECT mode, started_at, window_start, window_end, status, posts_matched, notes "
-        "FROM topic_pulls WHERE topic=? ORDER BY pull_id DESC LIMIT 1", (topic,),
+        "SELECT mode, started_at, window_start, window_end, status, posts_matched, "
+        "comments_matched, notes FROM topic_pulls WHERE topic=? ORDER BY pull_id DESC LIMIT 1",
+        (topic,),
     ).fetchone()
+    crows = store.topic_comments(conn, topic, since=since, until=until)
+    cbest = sorted((_matched_comment(r) for r in crows),
+                   key=(lambda c: c.comment.published_at) if sort == "new"
+                   else (lambda c: c.comment.score), reverse=True)
+    n_comments = top if top_comments is None else top_comments
+    if n_comments is not None:
+        cbest = cbest[:n_comments]
     return TopicExport(
         topic=topic, label=meta["label"] if meta else "",
         spec=json.loads(meta["spec"]) if meta else {},
@@ -85,6 +117,7 @@ def build(
                           comments=[_comment_item(c, p.community)
                                     for c in store.post_comments(conn, p.item_id, comments)])
                for p in chosen],
+        comments_total=len(crows), comments=cbest,
         last_pull=dict(last) if last else None,
     )
 
@@ -103,6 +136,9 @@ def to_markdown(exp: TopicExport, body_chars: int = 1_200, comment_chars: int = 
     lines.append(f"- Window: {window}")
     lines.append(f"- Posts about this topic in the window: **{exp.posts_total}**; "
                  f"showing the top {len(exp.posts)} by {exp.sort}")
+    if exp.comments_total:
+        lines.append(f"- Comments by the topic's users: **{exp.comments_total}**; "
+                     f"showing the top {len(exp.comments)}")
     spec = exp.spec or {}
     if spec.get("terms"):
         lines.append(f"- Terms: {', '.join(spec['terms'])}")
@@ -110,6 +146,8 @@ def to_markdown(exp: TopicExport, body_chars: int = 1_200, comment_chars: int = 
         lines.append(f"- Every post in: {', '.join('r/' + s for s in spec['own_subreddits'])}")
     if spec.get("search_subreddits"):
         lines.append(f"- Term matches in: {', '.join('r/' + s for s in spec['search_subreddits'])}")
+    if spec.get("users"):
+        lines.append(f"- Posts and comments by: {', '.join('u/' + u for u in spec['users'])}")
     if exp.last_pull:
         lp = exp.last_pull
         lines.append(f"- Last pull: {lp['started_at'][:16]} UTC ({lp['mode']}, {lp['status']})")
@@ -120,7 +158,7 @@ def to_markdown(exp: TopicExport, body_chars: int = 1_200, comment_chars: int = 
         lines += ["", f"## {i}. {p.title or '(untitled)'}", "",
                   (f"r/{p.community} · u/{p.author} · {p.published_at:%Y-%m-%d} · "
                    f"▲ {p.score} · 💬 {p.comment_count} · "
-                   f"{'every post in r/' + ep.matched if ep.via == 'subreddit' else 'matched: ' + ep.matched}"),
+                   f"{_why(ep.via, ep.matched)}"),
                   "", p.url]
         if p.text:
             lines += ["", "> " + _quote(p.text, body_chars)]
@@ -128,4 +166,22 @@ def to_markdown(exp: TopicExport, body_chars: int = 1_200, comment_chars: int = 
             lines += ["", f"**Top comments ({len(ep.comments)})**", ""]
             for c in ep.comments:
                 lines.append(f"- ▲ {c.score} u/{c.author}: {_quote(c.text, comment_chars)}")
+    if exp.comments:
+        lines += ["", "---", "", "## Comments by the topic's users", "",
+                  "_Wherever they were posted, with the thread each is in._"]
+        for i, ec in enumerate(exp.comments, 1):
+            c = ec.comment
+            thread = ec.thread_title or "(thread)"
+            lines += ["", (f"{i}. ▲ {c.score} · u/{c.author} · r/{c.community} · "
+                           f"{c.published_at:%Y-%m-%d} · {_why(ec.via, ec.matched)}"),
+                      f"   on “{_quote(thread, 120)}” — {ec.thread_url}",
+                      f"   > {_quote(c.text, comment_chars)}"]
     return "\n".join(lines) + "\n"
+
+
+def _why(via: str, matched: str) -> str:
+    if via == "subreddit":
+        return f"every post in r/{matched}"
+    if via == "user":
+        return f"by {matched}"
+    return f"matched: {matched}"

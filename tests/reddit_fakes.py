@@ -1,9 +1,10 @@
 """An in-memory Arctic Shift for the Reddit source's tests — no network.
 
-`FakeArchive` answers the same calls as `ArchiveClient` (posts, comments,
-subreddit, subreddits_by_prefix) from posts you give it, honouring windows,
-caps and newest-first order, and can be told to refuse text search or a
-listing so the fallbacks get exercised.
+`FakeArchive` answers the same calls as `ArchiveClient` (posts, posts_by_ids,
+comments, comment_search, subreddit, subreddits_by_prefix) from posts and
+comments you give it, honouring windows, caps and newest-first order, and can
+be told to refuse text search or a listing, or to cut a listing short, so the
+fallbacks and the recovery pass get exercised.
 """
 from datetime import UTC, datetime, timedelta
 
@@ -22,42 +23,44 @@ def post(pid: str, sub: str, title: str = "", body: str = "", *, hours_ago: floa
     }
 
 
-def comment(cid: str, post_id: str, body: str, score: int = 1, author: str = "c") -> dict:
+def comment(cid: str, post_id: str, body: str, score: int = 1, author: str = "c", *,
+            sub: str = "x", hours_ago: float = 1, link_title: str = "") -> dict:
+    """An archive comment as Arctic Shift returns it."""
     return {"id": cid, "link_id": f"t3_{post_id}", "parent_id": f"t3_{post_id}", "body": body,
-            "score": score, "author": author, "permalink": f"/r/x/comments/{post_id}/x/{cid}/",
-            "created_utc": (NOW - timedelta(hours=1)).timestamp()}
+            "score": score, "author": author, "subreddit": sub, "link_title": link_title,
+            "permalink": f"/r/{sub}/comments/{post_id}/x/{cid}/",
+            "created_utc": (NOW - timedelta(hours=hours_ago)).timestamp()}
 
 
 class FakeArchive:
     def __init__(self, posts: list[dict] | None = None,
                  comments: dict[str, list[dict]] | None = None,
-                 subreddits: list[dict] | None = None) -> None:
+                 subreddits: list[dict] | None = None,
+                 loose_comments: list[dict] | None = None) -> None:
         self.data = list(posts or [])
-        self.comment_data = comments or {}
+        self.comment_data = comments or {}       # post id → its comment thread
+        self.loose = list(loose_comments or [])  # comments not under a known thread (a user's)
         self.subs = subreddits or []
-        self.refuse_search: set[str] = set()     # subreddits whose text search always fails
         self.refuse_listing: set[str] = set()    # subreddits that cannot be listed at all
+        self.cut_short: set[str] = set()         # listings that stop halfway, unless retried slowly
         self.log: list[dict] = []                # every posts() call, for assertions
         self.calls = 0
 
-    def posts(self, *, subreddit=None, author=None, query=None, after=None, before=None,
+    def posts(self, *, subreddit=None, author=None, after=None, before=None,
               max_items=500, retry_delays=None) -> PagedRead:
         self.calls += 1
-        self.log.append({"subreddit": subreddit, "author": author, "query": query,
+        self.log.append({"subreddit": subreddit, "author": author,
                          "after": after, "before": before, "max_items": max_items})
         key = (subreddit or "").lower()
-        if query and key in self.refuse_search:
+        if key in self.refuse_listing:
             return PagedRead(status=422, error="Timeout. Maybe slow down a bit")
-        if not query and key in self.refuse_listing:
-            return PagedRead(status=422, error="Timeout. Maybe slow down a bit")
+        cut = key in self.cut_short and retry_delays is None
         rows = []
         for p in self.data:
             ts = created(p)
             if subreddit and p["subreddit"].lower() != key:
                 continue
             if author and p["author"] != author:
-                continue
-            if query and query.lower() not in f"{p['title']} {p['selftext']}".lower():
                 continue
             if after and ts < after:
                 continue
@@ -67,6 +70,26 @@ class FakeArchive:
         rows.sort(key=lambda p: p["created_utc"], reverse=True)
         # Like the real archive, a read that fills its cap can't know whether
         # more was left, so it is reported as capped.
+        capped = len(rows) >= max_items
+        if cut and len(rows) > 1:
+            return PagedRead(status=200, items=rows[: len(rows) // 2], complete=False,
+                             error="Timeout. Maybe slow down a bit", pages=1)
+        return PagedRead(status=200, items=rows[:max_items], complete=not capped,
+                         capped=capped, pages=1)
+
+    def posts_by_ids(self, ids: list[str], retry_delays=None) -> ArchiveResponse:
+        self.calls += 1
+        want = {i.removeprefix("t3_") for i in ids}
+        return ArchiveResponse(status=200, items=[p for p in self.data if p["id"] in want])
+
+    def user_comments(self, author, *, after=None, before=None, max_items=1000,
+                      retry_delays=None) -> PagedRead:
+        self.calls += 1
+        self.log.append({"comments": True, "author": author, "after": after, "before": before})
+        pool = self.loose + [c for thread in self.comment_data.values() for c in thread]
+        rows = [c for c in pool if c["author"] == author
+                and (not after or created(c) >= after) and (not before or created(c) < before)]
+        rows.sort(key=lambda c: c["created_utc"], reverse=True)
         capped = len(rows) >= max_items
         return PagedRead(status=200, items=rows[:max_items], complete=not capped,
                          capped=capped, pages=1)

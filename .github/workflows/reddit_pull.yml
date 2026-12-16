@@ -8,6 +8,10 @@ name: Reddit — Pull a Topic
 #   terms     words/phrases that mark a post as on-topic
 #   in        subreddits where a post must mention a term
 #   own       subreddits where every post counts (a community about the topic)
+#   user      Reddit users whose posts and comments count (with terms: only
+#             the ones that mention a term)
+#   window    how far back: a number of days ("90"), or a date range
+#             ("2026-01-01..2026-03-31", or "2026-01-01.." for up to now)
 #
 # The run's Summary tab shows what was read and the top posts; the full export
 # (top posts with their comments, Markdown + JSON) is uploaded as the
@@ -41,8 +45,12 @@ on:
         description: "Ad hoc: subreddits where every post counts, comma-separated"
         required: false
         default: ""
-      days:
-        description: "How far back to read, in days"
+      user:
+        description: "Ad hoc: Reddit users whose posts and comments count, comma-separated"
+        required: false
+        default: ""
+      window:
+        description: "Days back (90), or dates 2026-01-01..2026-03-31 (UTC, end day included)"
         required: false
         default: "90"
       top:
@@ -79,7 +87,8 @@ jobs:
       TERMS: ${{ github.event.inputs.terms }}
       IN_SUBS: ${{ github.event.inputs.in }}
       OWN_SUBS: ${{ github.event.inputs.own }}
-      DAYS: ${{ github.event.inputs.days }}
+      USERS: ${{ github.event.inputs.user }}
+      WINDOW: ${{ github.event.inputs.window }}
       TOP: ${{ github.event.inputs.top }}
       COMMENTS: ${{ github.event.inputs.comments }}
       SAVE: ${{ github.event.inputs.save }}
@@ -103,17 +112,28 @@ jobs:
             export REDDIT_DB_PATH="$RUNNER_TEMP/reddit.db"
             [ -f data/reddit.db ] && cp data/reddit.db "$REDDIT_DB_PATH"
           fi
-          args=(pull "$TOPIC" --days "$DAYS" --top "$TOP" --comments "$COMMENTS"
+          # The window: "90" → --days 90; "A..B" → --since A --until B; "A.." → --since A.
+          if [[ "$WINDOW" =~ ^[0-9]+$ ]]; then
+            window=(--days "$WINDOW")
+          elif [[ "$WINDOW" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})\.\.([0-9]{4}-[0-9]{2}-[0-9]{2})?$ ]]; then
+            window=(--since "${BASH_REMATCH[1]}")
+            [ -n "${BASH_REMATCH[2]}" ] && window+=(--until "${BASH_REMATCH[2]}")
+          else
+            echo "::error::window must be a number of days (90) or dates (2026-01-01..2026-03-31), got: $WINDOW"
+            exit 2
+          fi
+          args=(pull "$TOPIC" "${window[@]}" --top "$TOP" --comments "$COMMENTS"
                 --comments-on "$TOP" --export out/reddit-pull.md)
           [ -n "$TERMS" ]    && args+=(--terms "$TERMS")
           [ -n "$IN_SUBS" ]  && args+=(--in "$IN_SUBS")
           [ -n "$OWN_SUBS" ] && args+=(--own "$OWN_SUBS")
+          [ -n "$USERS" ]    && args+=(--user "$USERS")
           set +e
           python -m core.sources.reddit "${args[@]}" | tee out.txt
           code=${PIPESTATUS[0]}
           set -e
           cat out.txt >> "$GITHUB_STEP_SUMMARY"
-          python -m core.sources.reddit export "$TOPIC" --days "$DAYS" --top "$TOP" \
+          python -m core.sources.reddit export "$TOPIC" "${window[@]}" --top "$TOP" \
             --comments "$COMMENTS" --out out/reddit-pull.json || true
           exit $code
 

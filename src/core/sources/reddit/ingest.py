@@ -9,7 +9,9 @@
                                       now, store, fetch comments, trim
 
 A topic's posts are linked to it in `item_topics`; a stock topic's also in
-`post_tickers`, which the daily digest reads.
+`post_tickers`, which the daily digest reads. Comments that matched a topic
+are linked in `comment_topics`, and the threads they are in are stored too, so
+each reads in context.
 """
 import logging
 import math
@@ -31,6 +33,7 @@ from core.sources.reddit.pull import (
     comment_item,
     pull_topics,
     rank,
+    to_item,
 )
 from core.sources.reddit.topics import Topic
 
@@ -41,6 +44,9 @@ class IngestConfig(BaseModel):
     """Every tunable of storing. Defaults keep reddit.db small enough to commit daily."""
 
     pull: PullConfig = Field(default_factory=PullConfig)
+    # A research pull reads deeper than the daily run: a year of a mid-size
+    # subreddit is a few thousand posts.
+    once_max_scan: int = 10_000
     overlap_days: int = 3            # re-read: the archive fills posts and scores in late
     max_window_days: int = 14        # a long outage doesn't become one enormous run
     # Comments.
@@ -73,7 +79,10 @@ class PullReport(BaseModel):
     posts_updated: int = 0
     own_posts: int = 0
     search_posts: int = 0
-    comments_saved: int = 0
+    user_posts: int = 0
+    comments_matched: int = 0        # comments by the topic's users
+    comments_new: int = 0
+    comments_saved: int = 0          # top comments fetched for the topic's top posts
     reads: list[SubredditRead] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
@@ -116,6 +125,38 @@ def _store_matches(conn: sqlite3.Connection, topic: Topic, matches: list[Match],
     return new, updated
 
 
+def _store_comment_matches(conn: sqlite3.Connection, client: ArchiveClient, topic: Topic,
+                           matches: list[Match], now: datetime,
+                           cfg: IngestConfig) -> tuple[int, list[str]]:
+    """Store matched comments, link them, and fetch the threads they are in
+    that aren't stored yet. Returns (new comments, errors)."""
+    new = 0
+    for m in matches:
+        c = m.item
+        row = {**_comment_row(c), "post_id": str(c.extra.get("post_id") or ""),
+               "post_title": str(c.extra.get("post_title") or "")}
+        new += store.upsert_comment(conn, row, now)
+        store.link_comment(conn, c.item_id, topic.name, m.via, m.matched, now)
+    conn.commit()
+    errors: list[str] = []
+    missing = store.missing_posts(conn, [str(m.item.extra.get("post_id")) for m in matches])
+    if missing:
+        # Runs straight after a burst of searches, so it gets the patient retries.
+        resp = client.posts_by_ids(missing, retry_delays=cfg.pull.recovery_delays or None)
+        for raw in resp.items:
+            it = to_item(raw, cfg.pull.body_chars)
+            if it is not None:
+                store.upsert_post(conn, post_id=it.item_id, subreddit=it.community,
+                                  author=it.author, title=it.title, body=it.text, url=it.url,
+                                  created_at=it.published_at, score=it.score,
+                                  num_comments=it.comment_count, now=now)
+        conn.commit()
+        if not resp.ok:
+            errors.append(f"threads of matched comments: {resp.error or f'HTTP {resp.status}'} "
+                          "(the comments are stored with their thread titles)")
+    return new, errors
+
+
 def fetch_comments(conn: sqlite3.Connection, client: ArchiveClient, post_ids: list[str],
                    cfg: IngestConfig, now: datetime) -> tuple[int, list[str]]:
     """Fetch and store the top comments of each post. Returns (saved, errors)."""
@@ -134,7 +175,8 @@ def fetch_comments(conn: sqlite3.Connection, client: ArchiveClient, post_ids: li
 
 def _comment_row(c: ContentItem) -> dict:
     return {"comment_id": c.item_id, "parent_id": c.parent_id, "author": c.author,
-            "body": c.text, "score": c.score, "created_at": store.iso(c.published_at)}
+            "body": c.text, "score": c.score, "created_at": store.iso(c.published_at),
+            "subreddit": c.community}
 
 
 def _top_posts_due(conn: sqlite3.Connection, matches: list[Match], n: int, cfg: IngestConfig,
@@ -158,6 +200,8 @@ def _report(topic: Topic, result: TopicResult, mode: Literal["once", "daily"],
         posts_matched=len(result.matches), posts_new=new, posts_updated=updated,
         own_posts=sum(m.via == "subreddit" for m in result.matches),
         search_posts=sum(m.via == "search" for m in result.matches),
+        user_posts=sum(m.via == "user" for m in result.matches),
+        comments_matched=len(result.comment_matches),
         reads=result.reads, notes=result.notes,
     )
 
@@ -175,18 +219,23 @@ def pull_once(
     now: datetime | None = None,
     comment_posts: int | None = None,
 ) -> PullReport:
-    """Pull *topic* over [after, before) once and store it; comments on the top posts."""
+    """Pull *topic* over [after, before) once and store it: matching posts and
+    comments, and the top comments on the top posts."""
     cfg = cfg or IngestConfig()
     client = client or ArchiveClient()
     now = now or datetime.now(tz=UTC)
     before = before or now
+    pull_cfg = cfg.pull.model_copy(update={"max_scan": max(cfg.pull.max_scan, cfg.once_max_scan)})
     conn = store.connect(db_path)
     try:
-        result = pull_topics([(topic, after, before)], client, cfg.pull)[0]
+        result = pull_topics([(topic, after, before)], client, pull_cfg)[0]
         _save_topic(conn, topic, now)
         new, updated = _store_matches(conn, topic, result.matches, now)
         conn.commit()
         report = _report(topic, result, "once", new, updated)
+        report.comments_new, errors = _store_comment_matches(
+            conn, client, topic, result.comment_matches, now, cfg)
+        report.notes += errors
         n = cfg.once_comment_posts if comment_posts is None else comment_posts
         due = _top_posts_due(conn, result.matches, n, cfg, now)
         report.comments_saved, errors = fetch_comments(conn, client, due, cfg, now)
@@ -194,7 +243,8 @@ def pull_once(
         store.record_pull(conn, run_id=None, topic=topic.name, mode="once", started_at=now,
                           window_start=after, window_end=before, status=report.status,
                           posts_matched=report.posts_matched, posts_new=new,
-                          comments_saved=report.comments_saved, notes=report.notes)
+                          comments_saved=report.comments_saved, notes=report.notes,
+                          comments_matched=report.comments_matched)
         conn.commit()
         return report
     finally:
@@ -251,6 +301,10 @@ def run_daily(
             report.errors.append(f"{topic.name}: {exc}")
             continue
         pr = _report(topic, result, "daily", new, updated)
+        if result.comment_matches:
+            pr.comments_new, errors = _store_comment_matches(
+                conn, client, topic, result.comment_matches, now, cfg)
+            pr.notes += errors
         report.topics.append(pr)
         report.posts_new += new
         report.posts_updated += updated
@@ -274,7 +328,8 @@ def run_daily(
         store.record_pull(conn, run_id=run_id, topic=pr.topic, mode="daily", started_at=now,
                           window_start=pr.window_start, window_end=pr.window_end,
                           status=pr.status, posts_matched=pr.posts_matched,
-                          posts_new=pr.posts_new, comments_saved=0, notes=pr.notes)
+                          posts_new=pr.posts_new, comments_saved=0, notes=pr.notes,
+                          comments_matched=pr.comments_matched)
     conn.commit()
 
     report.pruned = store.prune(conn, now=now, keep_days=cfg.keep_days,

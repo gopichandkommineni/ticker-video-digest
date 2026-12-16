@@ -5,6 +5,8 @@
 #   terms              words/phrases that mark a post as on-topic
 #   own_subreddits     every post there counts
 #   search_subreddits  only posts that mention a term count
+#   users              Reddit users whose posts + comments count (all of them,
+#                      or with terms: those that mention one)
 #   follow: true       pulled by the daily job (reddit_ingest.yml)
 #
 # Edit by hand or with `./run reddit add|follow|unfollow|remove`.

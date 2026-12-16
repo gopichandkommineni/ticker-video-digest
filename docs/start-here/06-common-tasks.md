@@ -148,20 +148,42 @@ You get a table of communities with a verdict for each: **focused** (it's
 about the topic), **discusses** (it comes up there among much else), **weak**,
 or **excluded**. Below it is a suggested `pull` command.
 
-**2. Pull the posts and comments.** For example, a year of them:
+**2. See the top 10 posts.** Name the words to look for and the communities
+to look in (Reddit can't be searched as a whole, so you always say where):
+
+```bash
+./run reddit search "carbon fiber" --in RKLB,Composites
+```
+
+After a minute or so it prints the 10 most upvoted posts from the last 90 days
+that mention "carbon fiber", each followed by its top comments, and ends with
+a line saying how many posts it read in each community. Nothing in the real
+data changes: what it read goes into a **throwaway** local file
+(`data/local-reddit.db`).
+
+Change what it reads:
+
+- **When:** `--days 30` for the last 30 days, or exact dates:
+  `--since 2026-01-01 --until 2026-03-31` (both days included).
+- **Where:** `--in` searches a community for your words. `--own` takes every
+  post in a community that is entirely about the topic. `--user` reads
+  everything particular people wrote (`--user some_analyst`).
+- **How many:** `--top 25`.
+
+**2b. A bigger pull, saved to a file.** For example, a year of it:
 
 ```bash
 ./run reddit pull --name carbon-composites --terms "carbon fiber,carbon composite" \
-    --in Composites,CarbonFiber,RKLB --days 365 --export carbon.md
+    --own Composites,CarbonFiber --in RKLB --days 365 --export carbon.md
 ```
 
-It takes a few minutes. It prints the subreddits it read and the top posts,
-then writes `carbon.md`: the top 10 posts, each followed by its top comments,
-ready to read or to hand to an AI for analysis. The posts are saved in a
-**throwaway** local file (`data/local-reddit.db`), never the real data.
+It takes several minutes. It prints how much it read from each community and
+the top posts, then writes `carbon.md`: the top 10 posts, each followed by its
+top comments, ready to read or to hand to an AI for analysis.
 
-`⚠️ partial` in the result means the archive wouldn't give up part of a
-community (it says which months). Everything it could read is there.
+`⚠️ partial` in either result means the archive wouldn't give up part of a
+community, even on a second, slower try (it says back to when). Everything it
+could read is there; running it again later fills the gap.
 
 **3. Keep following it (optional).** To have the daily robot collect it every
 day:
@@ -175,7 +197,8 @@ That edits `config/reddit_topics.yaml`. Commit that file, and from the next
 daily run on, the topic's posts collect in the real `data/reddit.db`.
 
 **No terminal?** On GitHub: **Actions** → **Reddit — Pull a Topic** → **Run
-workflow**. Type the topic name and terms; the result is a download on the
+workflow**. Type the topic name, terms and communities (and, if you like, a
+time window such as `2026-01-01..2026-03-31`); the result is a download on the
 run's page.
 
 More in the [Reddit runbook](../runbooks/reddit-local-runbook.md#2-pull-a-topic--the-research-loop).

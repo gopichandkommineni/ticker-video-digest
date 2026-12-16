@@ -6,6 +6,8 @@ A topic is the unit you research once or follow daily:
     own_subreddits     communities that ARE the topic: every post counts
     search_subreddits  communities where the topic comes up: only posts that
                        mention a term count
+    users              Reddit users whose posts and comments count — all of
+                       them, or (when the topic has terms) those that mention one
     ticker             optional: makes it a stock topic, so a noisy ticker
                        (PATH, ON) only counts as "$PATH" or the company name
 
@@ -37,6 +39,11 @@ def clean_subreddit(name: str) -> str:
     return re.sub(r"^/?r/", "", name.strip(), flags=re.IGNORECASE).strip().strip("/")
 
 
+def clean_user(name: str) -> str:
+    """'u/someone', '/u/someone', '@someone' → 'someone'."""
+    return re.sub(r"^(/?u/|@)", "", name.strip(), flags=re.IGNORECASE).strip().strip("/")
+
+
 def slugify(text: str) -> str:
     """'Carbon Composites!' → 'carbon-composites'."""
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:63] or "topic"
@@ -50,6 +57,7 @@ class Topic(BaseModel):
     terms: list[str] = Field(default_factory=list)
     own_subreddits: list[str] = Field(default_factory=list)
     search_subreddits: list[str] = Field(default_factory=list)
+    users: list[str] = Field(default_factory=list)
     ticker: str | None = None
     follow: bool = False
     # Days the first daily pull of a newly followed topic reads back.
@@ -78,6 +86,16 @@ class Topic(BaseModel):
                 out.append(s)
         return out
 
+    @field_validator("users")
+    @classmethod
+    def _users(cls, v: list[str]) -> list[str]:
+        out: list[str] = []
+        for u in v:
+            u = clean_user(str(u))
+            if u and u.lower() not in {o.lower() for o in out}:
+                out.append(u)
+        return out
+
     @field_validator("ticker")
     @classmethod
     def _ticker(cls, v: str | None) -> str | None:
@@ -85,8 +103,9 @@ class Topic(BaseModel):
 
     @model_validator(mode="after")
     def _usable(self) -> "Topic":
-        if not self.own_subreddits and not self.search_subreddits:
-            raise ValueError(f"topic {self.name!r} reads no subreddits: give own or search subreddits")
+        if not self.own_subreddits and not self.search_subreddits and not self.users:
+            raise ValueError(f"topic {self.name!r} reads nothing: give subreddits "
+                             "(own or search) or users")
         if self.search_subreddits and not self.terms:
             raise ValueError(f"topic {self.name!r} searches subreddits but has no terms to match")
         return self
@@ -106,27 +125,52 @@ class Topic(BaseModel):
     def is_search(self, subreddit: str) -> bool:
         return subreddit.lower() in {s.lower() for s in self.search_subreddits}
 
-    def match(self, subreddit: str, text: str) -> tuple[str, str] | None:
-        """Is a post in *subreddit* with *text* about this topic?
+    def is_user(self, author: str | None) -> bool:
+        return bool(author) and author.lower() in {u.lower() for u in self.users}
 
-        Returns (via, matched): ("subreddit", name) for a post in an own
-        subreddit, ("search", "term, term") for a term hit in a search
-        subreddit, or None.
-        """
-        if self.is_own(subreddit):
-            return "subreddit", subreddit
-        if not self.is_search(subreddit):
-            return None
+    def term_hits(self, text: str) -> list[str]:
+        """The terms *text* mentions; [] when none (or only a bare noisy ticker)."""
         hits = matched_terms(text, self.terms)
-        if not hits:
-            return None
-        if self.ticker and noisy_ticker(self.ticker):
+        if hits and self.ticker and noisy_ticker(self.ticker):
             # A bare everyday-word ticker proves nothing: require $TICKER or
             # another term (the company name).
             others = [h for h in hits if h.lstrip("$").upper() != self.ticker]
             if not others and not cashtag_present(text, self.ticker):
-                return None
-        return "search", ", ".join(hits)
+                return []
+        return hits
+
+    def _by_user(self, author: str | None, text: str) -> tuple[str, str] | None:
+        if not self.is_user(author):
+            return None
+        if not self.terms:
+            return "user", f"u/{author}"
+        hits = self.term_hits(text)
+        return ("user", f"u/{author}: {', '.join(hits)}") if hits else None
+
+    def match(self, subreddit: str, text: str, author: str | None = None) -> tuple[str, str] | None:
+        """Is a post in *subreddit* with *text* by *author* about this topic?
+
+        Returns (via, matched):
+            ("subreddit", name)       a post in an own subreddit
+            ("user", "u/name…")       a post by one of the topic's users
+            ("search", "term, term")  a term hit in a search subreddit
+        or None. The strongest evidence wins, in that order.
+        """
+        if self.is_own(subreddit):
+            return "subreddit", subreddit
+        by_user = self._by_user(author, text)
+        if by_user:
+            return by_user
+        if not self.is_search(subreddit):
+            return None
+        hits = self.term_hits(text)
+        return ("search", ", ".join(hits)) if hits else None
+
+    def match_comment(self, text: str, author: str | None = None) -> tuple[str, str] | None:
+        """Is a comment one of this topic's own? Only a followed user's
+        comments are pulled on their own — every other comment comes with
+        the post it is under — so this is the user rule alone."""
+        return self._by_user(author, text)
 
 
 def stock_topic(ticker: str, terms: list[str], own: list[str], search: list[str]) -> Topic:
@@ -149,6 +193,8 @@ _HEADER = """\
 #   terms              words/phrases that mark a post as on-topic
 #   own_subreddits     every post there counts
 #   search_subreddits  only posts that mention a term count
+#   users              Reddit users whose posts + comments count (all of them,
+#                      or with terms: those that mention one)
 #   follow: true       pulled by the daily job (reddit_ingest.yml)
 #
 # Edit by hand or with `./run reddit add|follow|unfollow|remove`.

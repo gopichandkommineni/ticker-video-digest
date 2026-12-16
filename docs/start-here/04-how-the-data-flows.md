@@ -161,7 +161,8 @@ database file (`reddit.db`, `substack.db`, `fintwit.db`), separate from the
 main refresh, so a problem with one of them never holds up the prices and
 signals. The Reddit job collects posts and comments for every stock **and** for
 any topic you choose to follow (say, "carbon composites") — you can also pull
-a topic once, on demand, with `./run reddit pull` (see the
+a topic once, on demand, with `./run reddit search` or `./run reddit pull`
+(see the
 [Reddit runbook](../runbooks/reddit-local-runbook.md)). The full list of jobs is in
 [`.github/workflows/README.md`](../../.github/workflows/README.md).
 
