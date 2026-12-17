@@ -9,6 +9,7 @@ universe, the dashboard, or any LLM: those are consumers.
     core.sources.text        term matching shared by the sources
     core.sources.error_log   why outside calls failed, for run reports
     core.sources.reddit      Reddit, via the Arctic Shift archive
+    core.sources.x           X (Twitter), via a paid reseller
 
-See src/core/sources/README.md and docs/specs/reddit-topics-v2.md.
+See src/core/sources/README.md, docs/specs/reddit-topics-v2.md and x-topics-v1.md.
 """

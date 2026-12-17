@@ -1,0 +1,98 @@
+name: X — Daily Pull
+
+# Pulls every topic with `follow: true` in config/x_topics.yaml into
+# data/x.db, then commits that file. With no followed topics it does nothing
+# and costs nothing.
+#
+# Each topic is read newest first from its last successful pull, less a day
+# (likes and replies keep arriving), up to 300 tweets a search; the best
+# replies to its top 3 tweets are fetched too. A newly followed topic reads
+# its `first_days` (default 7).
+#
+# Cost: each page of ~20 tweets is one paid request ($0.001 on GetXAPI), so a
+# busy topic is about 15 requests a day plus up to 15 for replies — cents.
+# The run summary lists the requests each topic made.
+#
+# Source: GetXAPI (secret GETXAPI_KEY), or twitterapi.io (secret
+# TWITTERAPI_IO_KEY with repository variable TWEET_PROVIDER=twitterapi).
+# See docs/specs/x-topics-v1.md (the source: src/core/sources/x/).
+
+on:
+  schedule:
+    - cron: "20 8 * * *"   # 4:20am ET (EDT) — after the Reddit run, same queue
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Read exactly the last N days (blank = from each topic's last pull)"
+        required: false
+        default: ""
+
+# Only one DB-writing job runs at a time: queue behind the other writers.
+concurrency:
+  group: db-writer
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      DAYS: ${{ github.event.inputs.days }}
+      TWEET_PROVIDER: ${{ vars.TWEET_PROVIDER }}
+      GETXAPI_KEY: ${{ secrets.GETXAPI_KEY }}
+      TWITTERAPI_IO_KEY: ${{ secrets.TWITTERAPI_IO_KEY }}
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Any followed topics?
+        id: gate
+        run: |
+          if grep -qE '^\s+follow:\s*true' config/x_topics.yaml 2>/dev/null; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No followed topics in config/x_topics.yaml — nothing to pull." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Install project
+        if: steps.gate.outputs.run == 'true'
+        run: pip install -e ".[dev]"
+
+      - name: Pull followed topics
+        id: pull
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          args=(daily)
+          [ -n "$DAYS" ] && args+=(--days "$DAYS")
+          set +e
+          python -m core.sources.x "${args[@]}" | tee out.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          { echo '```'; cat out.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
+      # Commit even if the pull failed part-way, so what was read is kept.
+      - name: Commit data/x.db
+        if: always() && steps.gate.outputs.run == 'true'
+        run: |
+          test -f data/x.db || { echo "data/x.db not present — nothing to commit"; exit 0; }
+          git config user.name  "x-daily-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -- data/x.db
+          git diff --cached --quiet && echo "No changes to commit" && exit 0
+          git commit -m "X daily: $(date -u +%Y-%m-%dT%H:%M)Z"
+          git pull --rebase origin main
+          git push origin HEAD:main

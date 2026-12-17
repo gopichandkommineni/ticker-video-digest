@@ -16,7 +16,7 @@ ExtraValue = str | int | float | bool | None
 class ContentItem(BaseModel):
     """One piece of content: a post, or a comment on one."""
 
-    source: str                       # "reddit", later "x", "youtube", "substack"
+    source: str                       # "reddit", "x"; later "youtube", "substack"
     item_id: str                      # the source's own id, unique within the source
     kind: ItemKind = "post"
     url: str = ""

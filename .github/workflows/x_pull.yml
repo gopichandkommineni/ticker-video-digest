@@ -1,0 +1,163 @@
+name: X — Pull a Topic
+
+# Pull tweets (and the best replies to the top ones) about any topic, once —
+# a stock, a product, a technology, a person. Run it from the Actions tab.
+#
+#   topic     a name from config/x_topics.yaml, OR a new name for the ad-hoc
+#             topic described by the inputs below
+#   terms     words/phrases/tickers searched across all of X ($RKLB, "Rocket Lab")
+#   from      X accounts whose tweets count (with terms: only those that
+#             mention a term)
+#   window    how far back: a number of days ("7"), or a date range
+#             ("2026-01-01..2026-03-31", or "2026-01-01.." for up to now)
+#   sort      top = X's most engaged tweets; latest = every tweet, newest first
+#   max       tweets read per search — each page of ~20 is a paid request
+#
+# The run's Summary tab shows what was read, what it cost in requests and the
+# top tweets; the full export (Markdown + JSON) is uploaded as the "x-pull"
+# artifact — that is what the analysis step reads.
+#
+# save = false (default): nothing is written to the repository — use this to
+#   test the provider key and see what a topic returns.
+# save = true: the tweets go into data/x.db and that file is committed. To
+#   pull a topic every day instead, set `follow: true` on it in
+#   config/x_topics.yaml — x_daily.yml picks it up.
+#
+# Source: a paid X reseller — GetXAPI by default (secret GETXAPI_KEY), or
+# twitterapi.io (secret TWITTERAPI_IO_KEY, provider = twitterapi).
+# See docs/specs/x-topics-v1.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Topic name (from config/x_topics.yaml, or a new name for the inputs below)"
+        required: true
+        default: "rklb"
+      terms:
+        description: "Ad hoc: terms, comma-separated (blank = use the config topic)"
+        required: false
+        default: "$RKLB,Rocket Lab"
+      from:
+        description: "Ad hoc: X accounts whose tweets count, comma-separated"
+        required: false
+        default: ""
+      window:
+        description: "Days back (7), or dates 2026-01-01..2026-03-31 (UTC, end day included)"
+        required: false
+        default: "7"
+      sort:
+        description: "top (most engaged) or latest (every tweet, newest first)"
+        type: choice
+        options: [top, latest]
+        default: top
+      max:
+        description: "Tweets read per search (~20 per paid request)"
+        required: false
+        default: "200"
+      top:
+        description: "Tweets in the export (their replies are fetched too)"
+        required: false
+        default: "10"
+      provider:
+        description: "Tweet provider"
+        type: choice
+        options: [getxapi, twitterapi]
+        default: getxapi
+      save:
+        description: "Save into data/x.db and commit it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# Only a saving run writes the database: it queues behind the other writers.
+# A read-only run gets its own group and never waits for them.
+concurrency:
+  group: ${{ github.event.inputs.save == 'true' && 'db-writer' || format('x-pull-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      # Inputs go through env, never into the script text, so a term with
+      # quotes or $ can't break (or inject into) the shell command.
+      TOPIC: ${{ github.event.inputs.topic }}
+      TERMS: ${{ github.event.inputs.terms }}
+      ACCOUNTS: ${{ github.event.inputs.from }}
+      WINDOW: ${{ github.event.inputs.window }}
+      SORT: ${{ github.event.inputs.sort }}
+      MAX: ${{ github.event.inputs.max }}
+      TOP: ${{ github.event.inputs.top }}
+      SAVE: ${{ github.event.inputs.save }}
+      TWEET_PROVIDER: ${{ github.event.inputs.provider }}
+      GETXAPI_KEY: ${{ secrets.GETXAPI_KEY }}
+      TWITTERAPI_IO_KEY: ${{ secrets.TWITTERAPI_IO_KEY }}
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install project
+        run: pip install -e ".[dev]"
+
+      - name: Pull
+        run: |
+          if [ "$SAVE" != "true" ]; then
+            export X_DB_PATH="$RUNNER_TEMP/x.db"
+            [ -f data/x.db ] && cp data/x.db "$X_DB_PATH"
+          fi
+          # The window: "7" → --days 7; "A..B" → --since A --until B; "A.." → --since A.
+          if [[ "$WINDOW" =~ ^[0-9]+$ ]]; then
+            window=(--days "$WINDOW")
+          elif [[ "$WINDOW" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2})\.\.([0-9]{4}-[0-9]{2}-[0-9]{2})?$ ]]; then
+            window=(--since "${BASH_REMATCH[1]}")
+            [ -n "${BASH_REMATCH[2]}" ] && window+=(--until "${BASH_REMATCH[2]}")
+          else
+            echo "::error::window must be a number of days (7) or dates (2026-01-01..2026-03-31), got: $WINDOW"
+            exit 2
+          fi
+          args=(pull "$TOPIC" "${window[@]}" --sort "$SORT" --max "$MAX" --top "$TOP"
+                --replies-on "$TOP" --export out/x-pull.md)
+          [ -n "$TERMS" ]    && args+=(--terms "$TERMS")
+          [ -n "$ACCOUNTS" ] && args+=(--from "$ACCOUNTS")
+          set +e
+          python -m core.sources.x "${args[@]}" | tee out.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          cat out.txt >> "$GITHUB_STEP_SUMMARY"
+          # An ad-hoc topic is stored under a cleaned-up name; export what was just pulled.
+          name=$(grep -oP "export '\K[^']+" out.txt | head -1)
+          [ -n "$name" ] && python -m core.sources.x export "$name" "${window[@]}" \
+            --top "$TOP" --out out/x-pull.json || true
+          exit $code
+
+      - name: Upload export
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: x-pull
+          path: out/
+          if-no-files-found: ignore
+
+      - name: Commit data/x.db
+        if: always() && env.SAVE == 'true'
+        run: |
+          test -f data/x.db || { echo "data/x.db not present — nothing to commit"; exit 0; }
+          git config user.name  "x-pull-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -- data/x.db
+          git diff --cached --quiet && echo "No changes to commit" && exit 0
+          git commit -m "X pull ($TOPIC): $(date -u +%Y-%m-%dT%H:%M)Z"
+          git pull --rebase origin main
+          git push origin HEAD:main
