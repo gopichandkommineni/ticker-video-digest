@@ -13,9 +13,9 @@ started there: pick the workflow → **Run workflow**.
 | Workflow | When | Does |
 |---|---|---|
 | `daily_refresh.yml` | 2am, 9am, 1pm, 5pm ET (weekdays; 2am at weekends) | **The important one.** Downloads prices, social mentions, metadata, ETF flows and congress trades; recomputes every signal; commits `data/snapshots.db` back to `main`. |
-| `fintwit-daily.yml` | 2am ET daily | Fetches yesterday's tweets for every tracked handle into `data/fintwit.db`. |
 | `substack_ingest.yml` | 2:40am ET daily | Collects Substack newsletter posts for every stock into `data/substack.db`: a search per stock, plus every recent post from the newsletters in `config/substack_publications.yaml`. Paid posts are kept as headline + free preview. No key needed. Can be started by hand for chosen stocks. |
 | `reddit_ingest.yml` | 3am ET daily | Collects Reddit posts and the top comments on notable ones, for every stock **and every topic followed in `config/reddit_topics.yaml`**, into `data/reddit.db` — then writes the daily digest (a brief + linked insights per stock, by Claude on your subscription via the `CLAUDE_CODE_OAUTH_TOKEN` secret, or by Gemini's free tier via `GEMINI_API_KEY`). |
+| `x_daily.yml` | 4:20am ET daily | Pulls the tweets (and best replies) for every topic followed in `config/x_topics.yaml` into `data/x.db`. With no followed topics it does nothing. 💸 Paid per request (`GETXAPI_KEY`): cents a day per topic. |
 
 The four daily-refresh times track the US trading day: overnight (market
 closed), pre-market (before the 9:30am open), mid-session, and after the 4pm
@@ -26,15 +26,13 @@ close.
 | Workflow | Does |
 |---|---|
 | `youtube_digest.yml` | Read what YouTube said about one stock, and print the thread in the run's Summary tab. 💸 Costs money. |
-| `fintwit-backfill.yml` | Fill in tweet history for one or more handles. 💸 Costs money. |
-| `fintwit-schedule.yml` | Pause or resume the nightly tweet ingest. |
 | `reddit_pull.yml` | **Reddit — Pull a Topic**: the posts and top comments about any topic (a config topic, or terms + subreddits and/or users you type), over the last N days or a date range like `2026-01-01..2026-03-31`. The top posts show in the Summary tab; the full export (Markdown + JSON) is the `reddit-pull` artifact. Writes nothing unless you tick *save*, which commits `data/reddit.db`. |
+| `x_pull.yml` | **X — Pull a Topic**: the top tweets and their best replies about any topic (a config topic, or terms and/or accounts you type), over the last N days or a date range. The Summary tab shows them and the paid requests made; the full export is the `x-pull` artifact. Writes nothing unless you tick *save*, which commits `data/x.db` — so a run without *save* is the safe way to test the key. 💸 Paid per request. |
 
 Not every job has a workflow. Run these by hand (see `src/casino_dashboard/README.md`
 and `scripts/README.md`): the subreddit tools (`./run subreddits`,
 `subreddit_resolve`, and the older `subreddit_match_run` / `subreddit_discovery_run` /
-`subreddit_catalog_run` / `subreddit_metrics`), the FinTwit provider comparison
-(`scripts/run_variance.py`) and the one-off news cleanup
+`subreddit_catalog_run` / `subreddit_metrics`) and the one-off news cleanup
 (`scripts/cleanup_corrupt_news.py`). Their workflows were removed in Sep 2026:
 each was superseded, one-off, or (the Reddit smoke test) could no longer work
 without Reddit API credentials.
@@ -60,7 +58,7 @@ reports everything as new again. Nothing breaks.
 
 ### The `db-writer` lock
 
-`data/snapshots.db`, `data/fintwit.db`, `data/reddit.db` and `data/substack.db` are committed to git, so two
+`data/snapshots.db`, `data/reddit.db`, `data/substack.db` and `data/x.db` are committed to git, so two
 workflows writing at once would produce conflicting commits. Every
 database-writing workflow declares:
 
@@ -96,7 +94,8 @@ code. To add or rotate one: repository **Settings** → **Secrets and variables*
 → **Actions**.
 
 Currently used: `ANTHROPIC_API_KEY`, `YOUTUBE_API_KEY`, `FINNHUB_API_KEY`,
-`FMP_API_KEY`, `GETXAPI_KEY`, `TWITTERAPI_IO_KEY`, and for the
+`FMP_API_KEY`, `GETXAPI_KEY` / `TWITTERAPI_IO_KEY` (the X source; variable
+`TWEET_PROVIDER=twitterapi` switches the daily job to the second), and for the
 Reddit digest `CLAUDE_CODE_OAUTH_TOKEN` (a Claude subscription login made with
 `claude setup-token`; not an API key) or `GEMINI_API_KEY`.
 

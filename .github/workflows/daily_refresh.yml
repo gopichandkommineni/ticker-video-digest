@@ -13,7 +13,8 @@ on:
   workflow_dispatch:           # also runnable on demand from the Actions tab
 
 # Only one DB-writing job runs at a time. Every workflow that commits to
-# snapshots.db / fintwit.db shares this group so their commits never race;
+# a database in data/ (snapshots.db, reddit.db, substack.db, x.db) shares this
+# group so their commits never race;
 # queued runs wait their turn instead of being cancelled.
 concurrency:
   group: db-writer

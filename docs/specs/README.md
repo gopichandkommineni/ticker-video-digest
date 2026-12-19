@@ -13,9 +13,7 @@ from it.
 |---|---|---|
 | [per-ticker-page-spec-v2.md](per-ticker-page-spec-v2.md) | Current | The Ticker Detail screen — layout, content, and the TradingView embed |
 | [per-ticker-page-spec-v1.md](per-ticker-page-spec-v1.md) | Superseded by v2 | Kept for the reasoning history |
-| [ingestion-ledger-gaps-v1.md](ingestion-ledger-gaps-v1.md) | Shipped | FinTwit's day-log bookkeeping |
-| [ingestion-worker-pool-v1.md](ingestion-worker-pool-v1.md) | Spec | Parallelising FinTwit ingestion |
-| [pr-b-cutover-plan.md](pr-b-cutover-plan.md) | Plan | Moving production onto the worker pool |
+| [x-topics-v1.md](x-topics-v1.md) | Built | X: pull tweets about any topic once or daily, with replies, into `x.db` |
 
 ## Dead links you'll hit
 

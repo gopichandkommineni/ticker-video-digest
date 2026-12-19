@@ -48,6 +48,11 @@ cmd_help() {
                        Write the daily Reddit brief on THIS computer with your
                        Claude subscription, whenever it's on. (Also: check,
                        status, run, uninstall.)
+    ./run x search '$RKLB' "Rocket Lab" --days 7
+                       The top tweets about any topic (and their best replies),
+                       into a THROWAWAY local database. Paid: needs GETXAPI_KEY
+                       in .env; each ~20 tweets costs $0.001. (Also: pull,
+                       export, topics, add, follow, unfollow, remove.)
     ./run substack find "doomberg"
                        Look up a Substack newsletter's handle, to add it to
                        config/substack_publications.yaml. Changes nothing.
@@ -171,6 +176,16 @@ cmd_reddit() {
   REDDIT_DB_PATH="${REDDIT_DB_PATH:-data/local-reddit.db}" "$PY" -m core.sources.reddit "$@"
 }
 
+cmd_x() {
+  need_venv
+  [ $# -gt 0 ] || { "$PY" -m core.sources.x --help; return; }
+  case "$1" in
+    add|follow|unfollow|remove|-h|--help) ;;
+    *) echo "Writes to data/local-x.db — never to the real data/x.db." ;;
+  esac
+  X_DB_PATH="${X_DB_PATH:-data/local-x.db}" "$PY" -m core.sources.x "$@"
+}
+
 cmd_substack() {
   need_venv
   [ $# -gt 0 ] || die "Try:  ./run substack find \"doomberg\"   or   ./run substack RKLB"
@@ -193,6 +208,7 @@ cmd_clean() {
   rm -f data/local-test.db data/local-test.db-wal data/local-test.db-shm
   rm -f data/local-substack.db
   rm -f data/local-reddit.db data/local-reddit.db-wal data/local-reddit.db-shm
+  rm -f data/local-x.db data/local-x.db-wal data/local-x.db-shm
   ok "Clean. (Your .venv, your data, and your .env were left alone.)"
 }
 
@@ -210,6 +226,7 @@ case "${1:-help}" in
   reddit)     shift; cmd_reddit "$@" ;;
   reddit-brief) shift; exec bash scripts/reddit_brief_local.sh "$@" ;;
   substack)   shift; cmd_substack "$@" ;;
+  x)          shift; cmd_x "$@" ;;
   help|-h|--help) cmd_help ;;
   *) printf '\033[31mUnknown command: %s\033[0m\n' "$1"; cmd_help; exit 1 ;;
 esac

@@ -194,7 +194,7 @@ cython_debug/
 # Casino Dashboard SQLite databases — ignore local DBs but track production snapshots
 data/*.db
 !data/snapshots.db
-!data/fintwit.db
+!data/x.db
 !data/reddit.db
 !data/substack.db
 # Transient SQLite WAL/shared-memory sidecars — never track

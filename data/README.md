@@ -2,7 +2,7 @@
 
 > ## ⚠️ Read this before you touch anything here
 >
-> `snapshots.db`, `fintwit.db`, `reddit.db` and `substack.db` are **live production data**,
+> `snapshots.db`, `reddit.db`, `substack.db` and `x.db` are **live production data**,
 > all **committed into git**. Robots update them on a schedule and push the
 > result to `main`.
 >
@@ -16,9 +16,9 @@
 | File | Size | Holds | Written by | Committed? |
 |---|---|---|---|---|
 | `snapshots.db` | ~20 MB | The dashboard's data | `daily_refresh.yml`, 4× every weekday | **Yes** |
-| `fintwit.db` | **not present** — emptied 2026-12-16 | The tweet archive | `fintwit-daily.yml`, nightly (currently paused) | **Yes** |
 | `reddit.db` | small (kept small on purpose) | Reddit posts + top comments per stock and per topic | `reddit_ingest.yml`, daily; `reddit_pull.yml` when *save* is ticked | **Yes** |
 | `substack.db` | small (kept small on purpose) | Substack newsletter posts per stock | `substack_ingest.yml`, daily | **Yes** |
+| `x.db` | **not present yet** — created by the first X pull that saves | Tweets (and their best replies) per topic | `x_daily.yml`, daily, only for topics followed in `config/x_topics.yaml`; `x_pull.yml` when *save* is ticked | **Yes** |
 | `digests.db` | small | Your YouTube digest history | `./run digest RKLB`, when you run it | No — git-ignored |
 
 All are **SQLite** databases: a complete database inside one ordinary file.
@@ -164,7 +164,7 @@ git pull
 
 ## A size warning
 
-`fintwit.db` once grew past GitHub's 100 MB per-file limit, which blocked every
-database-writing workflow until it was shrunk
-(`scripts/shrink_fintwit_db.py` dropped the stored raw API payloads). Keep an
-eye on the size before adding anything bulky.
+The old tweet archive (`fintwit.db`, removed 2026-12-16) once grew past
+GitHub's 100 MB per-file limit, which blocked every database-writing workflow
+until it was shrunk. Keep an eye on the size before adding anything bulky —
+`x.db` trims itself daily for that reason (see `docs/specs/x-topics-v1.md`).

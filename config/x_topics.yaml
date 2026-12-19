@@ -1,0 +1,14 @@
+# X (Twitter) topics — what the X source pulls.
+#
+#   terms       words/phrases/tickers searched across all of X
+#   accounts    X accounts whose tweets count (all of them, or with terms:
+#               those that mention one)
+#   lang        language code (default en; "" = any)
+#   min_likes   only tweets with at least this many likes
+#   replies     true: replies count too (default: only thread starters)
+#   follow: true   pulled by the daily job (x_daily.yml) — costs money daily
+#
+# Edit by hand or with `./run x add|follow|unfollow|remove`.
+# See docs/specs/x-topics-v1.md.
+
+topics: {}
