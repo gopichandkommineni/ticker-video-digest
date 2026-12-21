@@ -22,7 +22,13 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from core.sources.text import cashtag_present, matched_terms, noisy_ticker
+from core.sources.text import (  # noqa: F401 — slugify/validate_name re-exported
+    cashtag_present,
+    matched_terms,
+    noisy_ticker,
+    slugify,
+    validate_name,
+)
 
 # This file is src/core/sources/reddit/topics.py; parents[4] is the repository.
 _REPO = Path(__file__).resolve().parents[4]
@@ -30,8 +36,6 @@ _CONFIG = _REPO / "config" / "reddit_topics.yaml"
 
 # Searched by stock topics when no general list is configured.
 DEFAULT_SEARCH_SUBREDDITS = ["wallstreetbets", "stocks", "investing", "options", "StockMarket"]
-
-_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
 def clean_subreddit(name: str) -> str:
@@ -42,11 +46,6 @@ def clean_subreddit(name: str) -> str:
 def clean_user(name: str) -> str:
     """'u/someone', '/u/someone', '@someone' → 'someone'."""
     return re.sub(r"^(/?u/|@)", "", name.strip(), flags=re.IGNORECASE).strip().strip("/")
-
-
-def slugify(text: str) -> str:
-    """'Carbon Composites!' → 'carbon-composites'."""
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:63] or "topic"
 
 
 class Topic(BaseModel):
@@ -231,11 +230,3 @@ def save_topics(topics: dict[str, Topic], path: Path | None = None) -> Path:
     path.write_text(_HEADER + "\n" + yaml.safe_dump(body, sort_keys=False, allow_unicode=True),
                     encoding="utf-8")
     return path
-
-
-def validate_name(name: str) -> str:
-    """A config topic name: lowercase letters, digits and dashes."""
-    if not _SLUG.match(name):
-        raise ValueError(f"topic name {name!r}: use lowercase letters, digits and dashes "
-                         f"(e.g. {slugify(name)!r})")
-    return name

@@ -205,6 +205,72 @@ More in the [Reddit runbook](../runbooks/reddit-local-runbook.md#2-pull-a-topic-
 
 ---
 
+## Research any topic on X *(a command — costs a few cents)*
+
+The same idea on X (Twitter), with two differences: X **can** be searched as a
+whole, so you don't say where to look; and X data is bought, by the request
+(about $0.001 for each 20 tweets read), so it needs a key.
+
+**0. The key, once.** Put your GetXAPI key in the `.env` file in the project
+folder, on a line like this (the key is the long text GetXAPI shows you):
+
+```
+GETXAPI_KEY=your-key-here
+```
+
+**1. See the top 10 tweets.** Name the words, tickers or phrases:
+
+```bash
+./run x search '$RKLB' "Rocket Lab" --days 7
+```
+
+(Keep the single quotes around `$RKLB`, or the terminal swallows the `$`.)
+
+It prints the 10 tweets from the last 7 days that people engaged with most
+(likes, retweets, replies), each with its best replies, and ends with a line
+saying how many tweets it read, how many were really about your words, and how
+many paid requests that took. Nothing in the real data changes: it goes into a
+**throwaway** local file (`data/local-x.db`).
+
+Change what it reads:
+
+- **When:** `--days 30`, or `--since 2026-01-01 --until 2026-03-31`.
+- **Who:** `--from account1,account2` — only (or also) what particular
+  accounts wrote. With no words, it takes everything they wrote.
+- **Less noise:** `--min-likes 10` skips tweets almost nobody liked.
+- **Every tweet, not just the top ones:** `--sort latest --max 1000`
+  (newest first, up to 1,000 — that's about 50 requests, $0.05).
+
+`⚠️ partial` means it stopped before reading everything you asked for — it
+says why: it reached the `--max` cap, or the provider refused (for example,
+"Insufficient credits": top up your GetXAPI account).
+
+**2. Save it to a file for analysis:**
+
+```bash
+./run x export rklb --top 10 --out rklb.md
+```
+
+(`rklb` is the name the search stored it under — the line of step 1 that
+starts "Stored as topic" says what to type.)
+
+**3. Keep following it (optional).** This costs a few cents a day per topic:
+
+```bash
+./run x add rklb --terms '$RKLB,Rocket Lab' --min-likes 5 --follow
+```
+
+That edits `config/x_topics.yaml`. Commit that file, and from the next morning
+the daily robot collects the topic into the real `data/x.db`.
+
+**No terminal?** On GitHub: **Actions** → **X — Pull a Topic** → **Run
+workflow**. Leave *save* unticked to just look; the result is a download on the
+run's page.
+
+More in [docs/specs/x-topics-v1.md](../specs/x-topics-v1.md).
+
+---
+
 ## Follow a Substack newsletter *(an edit)*
 
 Every day the robots search Substack for each stock and show what they find on

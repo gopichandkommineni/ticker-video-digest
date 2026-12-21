@@ -104,8 +104,8 @@ energy, which are noisy.
 **Congressional trades** — US politicians must publicly disclose their stock
 trades. The Congress page tracks them. Not a signal so much as a curiosity.
 
-**FinTwit** — "financial Twitter": the community of finance accounts on X. The
-`src/fintwit/` package archives their posts.
+**FinTwit** — "financial Twitter": the community of finance accounts on X. You
+can follow some of them with `./run x add … --from account1,account2`.
 
 **Cashtag** — a ticker written with a dollar sign, like `$RKLB`. How stocks are
 referenced on social media.
@@ -220,8 +220,7 @@ so tests never need the internet.
 fetched again. `config/ticker_company_names.yaml` is a cache.
 
 **Rate limit** — an API's cap on how often you may ask. Exceed it and you get
-blocked for a while; `src/fintwit/orchestration/rate_limiter.py` exists to stay
-under one.
+blocked for a while. The Reddit and X sources wait and retry when they hit one.
 
 **Backfill** — going back and filling in historical data that was missed.
 

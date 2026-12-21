@@ -13,7 +13,7 @@ from this repository** — that's what makes it safe for everyone to depend on.
 | `cache.py` | Saves slow answers to disk so they aren't fetched twice |
 | `models.py` | Data shapes shared across packages (Pydantic models) |
 | `market/` | Market-wide indicators and the Reality Score |
-| `sources/` | **The ingestion layer**: pull content about any topic from a social source, normalized. Reddit so far — see [`sources/README.md`](sources/README.md) |
+| `sources/` | **The ingestion layer**: pull content about any topic from a social source, normalized. Reddit and X so far — see [`sources/README.md`](sources/README.md) |
 | `social_media/` | Reddit stock tools (subreddit map, discovery, digest), Substack and X clients |
 
 ## `market/` — the Market Reality Check
@@ -44,9 +44,10 @@ works on market data alone.
 The Claude thesis is cached by a hash of the indicator snapshot, so reloading
 the page costs nothing until the underlying numbers change.
 
-## `social_media/` — Reddit stock tools, Substack and X
+## `social_media/` — Reddit stock tools and Substack
 
-Pulling Reddit posts and comments lives in [`sources/reddit/`](sources/reddit/README.md);
+Pulling Reddit posts and comments lives in [`sources/reddit/`](sources/reddit/README.md),
+and pulling tweets in [`sources/x/`](sources/x/README.md);
 what stays here is built around stocks: the subreddit map, discovery, the digest.
 
 | File | Does |
@@ -64,7 +65,6 @@ what stays here is built around stocks: the subreddit map, discovery, the digest
 | `reddit/subreddit_catalog.py` | Sweep the archive for finance subreddits |
 | `reddit/mention_discovery.py` | **Which subreddits discuss a stock, by evidence**: follows the people who mention it to the subreddits where they do, then ranks those by the share of posts that mention it. No text search, no credentials, read-only |
 | `reddit/ticker_resolver.py` | Ticker ↔ company name |
-| `x/client.py` | X/Twitter client |
 
 > ⚠️ **Reddit closed its public API in 2026** and put the rest behind
 > Cloudflare. Everything here reads the Arctic Shift archive instead (free, no
@@ -80,5 +80,5 @@ Ask: *would a second, unrelated project want this?*
 - **No** (anything that knows about themes, the dashboard's tables, or how a
   page looks) → it belongs in `casino_dashboard`.
 
-And never import `casino_dashboard` or `fintwit` from here. That creates a
+And never import `casino_dashboard` from here. That creates a
 circular dependency and breaks everything downstream.
