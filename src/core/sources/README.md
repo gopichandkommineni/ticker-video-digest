@@ -11,7 +11,9 @@ the dashboard, and the dashboard adapts to it.
 | `text.py` | Term matching shared by sources: whole-word, case-insensitive, except all-capitals terms (tickers), which must stay capitals; tickers that are everyday words (ON, PATH) only count as `$ON` or with the company name |
 | `error_log.py` | Why outside calls failed: each refused or failed call with the service's own reason, grouped into run reports, optionally appended to `REDDIT_ERROR_LOG` |
 | [`reddit/`](reddit/README.md) | Reddit, via the Arctic Shift archive: pull a topic once or daily, find its subreddits, export top posts + comments |
+| [`x/`](x/README.md) | X (Twitter), via a paid reseller (GetXAPI / twitterapi.io): search all of X for a topic or follow accounts, once or daily, export top tweets + replies |
 
-Next to move here, one at a time: X, YouTube, Substack.
+Next to move here, one at a time: YouTube, Substack.
 
-Design: [docs/specs/reddit-topics-v2.md](../../../docs/specs/reddit-topics-v2.md).
+Design: [docs/specs/reddit-topics-v2.md](../../../docs/specs/reddit-topics-v2.md),
+[docs/specs/x-topics-v1.md](../../../docs/specs/x-topics-v1.md).

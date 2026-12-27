@@ -156,14 +156,16 @@ mid-session, and after the close.
 All the workflows share a lock called `db-writer`, so two jobs can never write
 the database at the same time. A second job waits its turn instead.
 
-Reddit, Substack and tweets each have their own daily job and their own
-database file (`reddit.db`, `substack.db`, `fintwit.db`), separate from the
+Reddit, Substack and X each have their own daily job and their own
+database file (`reddit.db`, `substack.db`, `x.db`), separate from the
 main refresh, so a problem with one of them never holds up the prices and
 signals. The Reddit job collects posts and comments for every stock **and** for
 any topic you choose to follow (say, "carbon composites") — you can also pull
 a topic once, on demand, with `./run reddit search` or `./run reddit pull`
 (see the
-[Reddit runbook](../runbooks/reddit-local-runbook.md)). The full list of jobs is in
+[Reddit runbook](../runbooks/reddit-local-runbook.md)). X works the same way
+with `./run x search`, except that X is paid for by the request, so its daily
+job only collects topics you follow by name. The full list of jobs is in
 [`.github/workflows/README.md`](../../.github/workflows/README.md).
 
 ## Where the secrets live

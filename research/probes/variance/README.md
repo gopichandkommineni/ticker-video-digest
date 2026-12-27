@@ -22,7 +22,12 @@ Across providers it also measures:
 
 ## How to run
 
-Run the probe by hand (its GitHub Actions workflow was removed in Sep 2026),
+> The probe script (`scripts/run_variance.py`) and the `fintwit` package it used
+> were removed on 2026-12-17 (they are in git history). The results below stay
+> as a record: they are why `docs/specs/x-topics-v1.md` warns that GetXAPI
+> sometimes returned fewer tweets than twitterapi.io.
+
+It was run by hand (its GitHub Actions workflow was removed in Sep 2026),
 with `GETXAPI_KEY` and `TWITTERAPI_IO_KEY` set. 💸 Both providers are metered:
 
 ```bash

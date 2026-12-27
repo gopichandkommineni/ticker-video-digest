@@ -7,6 +7,21 @@ so every hit is re-checked with these whole-word patterns.
 """
 import re
 
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+
+
+def slugify(text: str) -> str:
+    """'Carbon Composites!' → 'carbon-composites' (a topic name)."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:63] or "topic"
+
+
+def validate_name(name: str) -> str:
+    """A config topic name: lowercase letters, digits and dashes."""
+    if not _SLUG.match(name):
+        raise ValueError(f"topic name {name!r}: use lowercase letters, digits and dashes "
+                         f"(e.g. {slugify(name)!r})")
+    return name
+
 # Tickers that are everyday English words: on their own they prove nothing.
 # For these, only "$PATH" (or the company's name) counts as a mention.
 COMMON_WORD_TICKERS = frozenset({

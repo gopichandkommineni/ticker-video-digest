@@ -27,7 +27,7 @@ name: Reddit — Daily Ingest
 
 on:
   schedule:
-    - cron: "0 7 * * *"   # 3am ET (EDT) — after the 2am refresh + FinTwit, same queue
+    - cron: "0 7 * * *"   # 3am ET (EDT) — after the 2am refresh, same queue
   workflow_dispatch:
     inputs:
       tickers:

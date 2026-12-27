@@ -71,7 +71,7 @@ app.py            The dashboard's home page (start here if you're reading code)
 pages/            The other dashboard pages — one file per page in the sidebar
 config/           Hand-edited settings: which stocks, which themes, your notes
 data/             The saved results (two SQLite database files)
-src/              All the real logic, split into four packages (see below)
+src/              All the real logic, split into three packages (see below)
 scripts/          One-off maintenance commands run by a human
 tests/            Automated checks that the logic still works
 docs/             Everything written down — start at docs/README.md
@@ -82,13 +82,12 @@ research/         Old experiments, kept as a record. Safe to ignore.
 Every one of those folders has its own `README.md` explaining it in more
 detail. Click into any folder on GitHub and you'll get an explanation.
 
-### The four code packages under `src/`
+### The three code packages under `src/`
 
 | Package | Plain English | Status |
 |---|---|---|
 | `casino_dashboard` | **The product.** The dashboard, its data fetching, its database, its signals, its screens. | Live |
-| `core` | Shared plumbing used by everything else — settings, caching, market data, Reddit/X clients, and the ingestion layer that pulls any topic from Reddit (`./run reddit`). | Live |
-| `fintwit` | A separate pipeline that archives finance tweets into `data/fintwit.db`. | Live, independent |
+| `core` | Shared plumbing used by everything else — settings, caching, market data, and the ingestion layer that pulls any topic from Reddit (`./run reddit`) and X (`./run x`). | Live |
 | `ticker_digest` | The original idea: read YouTube stock videos with AI and surface only what's new. | Live, run from the command line |
 
 ---

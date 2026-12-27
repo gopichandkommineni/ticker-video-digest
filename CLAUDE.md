@@ -29,31 +29,29 @@ Read `docs/README.md` first — it indexes everything. The structure is:
 
 `./run` at the repo root wraps the common commands (`setup`, `dashboard`,
 `test`, `check`, `market`, `digest`, `threads`, `refresh`, `clean`,
-`subreddits`, `reddit`, `reddit-brief`, `substack`). Prefer
+`subreddits`, `reddit`, `reddit-brief`, `substack`, `x`). Prefer
 teaching it over raw commands in user-facing docs.
 
 ## Subsystems
 
-All importable code lives under `src/` in four packages:
+All importable code lives under `src/` in three packages:
 
 - **`casino_dashboard`** (`src/casino_dashboard/`) — THE PRODUCT. The live
   Streamlit dashboard: data layer, SQLite repository, daily signals, and UI.
   Entrypoints are `app.py` and `pages/` at the repo root.
 - **`core`** (`src/core/`) — shared substrate imported by both the dashboard
   and the YouTube feature: `models`, `config`, `cache`, the `market/` +
-  `social_media/` data sources (Reddit stock tools, Substack, X), and
+  `social_media/` data sources (Reddit stock tools, Substack), and
   `sources/` — the ingestion layer: pull any topic from a social source,
-  normalized (Reddit so far: `sources/reddit/`, `./run reddit`; see
-  `docs/specs/reddit-topics-v2.md`).
+  normalized (Reddit: `sources/reddit/`, `./run reddit`, see
+  `docs/specs/reddit-topics-v2.md`; X: `sources/x/`, `./run x`, paid per
+  request, see `docs/specs/x-topics-v1.md`).
 - **`ticker_digest`** (`src/ticker_digest/`) — the **YouTube insight threads**
   feature (`sources`, `quality`, `youtube_client`, `transcripts`, `analyzer`,
   `novelty`, `thread`, `store`, `pipeline`, and the `ticker`/`threads` CLI
   subcommands), importing shared bits from `core`. Runs end to end from the
   CLI; stores runs, claims and threads in `data/digests.db`. Not scheduled and
   not on the dashboard yet — see `docs/specs/youtube-insight-threads-v1.md`.
-- **`fintwit`** (`src/fintwit/`) — a standalone tweet-ingestion pipeline
-  (`orchestration/`, `storage/`, `tweet_sources/`) writing to
-  `data/fintwit.db`, driven by its own GitHub Actions.
 
 Non-package trees: **`research/`** (one-off probes + committed run outputs),
 **`scripts/`** (operational + migration scripts), **`config/`**, **`data/`**.
@@ -66,8 +64,8 @@ Non-package trees: **`research/`** (one-off probes + committed run outputs),
 - YouTube insight thread: `python -m ticker_digest ticker RKLB`
   (add `--channel @handle` to read one trusted channel instead of searching).
 - Stored threads: `python -m ticker_digest threads --ticker RKLB`.
-- FinTwit ingestion: `python -m fintwit.storage` / `python -m fintwit.tweet_sources`
-  (see each package's `__main__`).
+- X (Twitter) topics: `python -m core.sources.x search '$RKLB' "Rocket Lab"`
+  (needs `GETXAPI_KEY`; daily follow runs in `x_daily.yml`).
 
 ## Stack
 - Python 3.11
@@ -84,11 +82,12 @@ Non-package trees: **`research/`** (one-off probes + committed run outputs),
   --json-schema`) when no ANTHROPIC_API_KEY is set — see `ticker_digest/llm.py`
 - pydantic v2 — structured LLM output schemas
 - SQLite (stdlib sqlite3) — `data/snapshots.db` (dashboard),
-  `data/fintwit.db` (FinTwit), `data/reddit.db` (Reddit posts + comments),
+  `data/x.db` (tweets), `data/reddit.db` (Reddit posts + comments),
   `data/substack.db` (Substack newsletter posts),
   `data/digests.db` (YouTube threads,
   git-ignored), plus transcript/metadata caching
-- tweepy — X scraper; Reddit is read through the Arctic Shift archive (plain HTTPS)
+- requests — X is read through paid resellers (GetXAPI / twitterapi.io); Reddit
+  through the Arctic Shift archive (plain HTTPS)
 - pytest — tests
 
 ## File layout
@@ -96,16 +95,15 @@ Non-package trees: **`research/`** (one-off probes + committed run outputs),
 src/casino_dashboard/   # live dashboard: data/ db/ jobs/ signals/ ui/ models.py universe.py
 src/core/               # shared: models.py config.py cache.py market/ social_media/ sources/
 src/ticker_digest/      # YouTube insight threads: sources quality novelty thread store pipeline cli
-src/fintwit/            # tweet ingestion: orchestration/ storage/ tweet_sources/
 app.py                  # Streamlit dashboard entrypoint (root)
 pages/                  # Streamlit dashboard pages 00–07
 config/                 # themes.yaml (canonical universe), etf_mapping, star_traders, ...
-data/                   # snapshots.db + fintwit.db + reddit.db + substack.db (version-controlled prod data)
+data/                   # snapshots.db + reddit.db + substack.db + x.db (version-controlled prod data)
 scripts/                # operational + one-time migration scripts
 research/               # one-off probes + committed run outputs
 docs/                   # start-here/ runbooks/ specs/ research/ archive/
 tests/                  # pytest suite (mirrors the packages above)
-run                     # task runner: ./run setup|dashboard|test|check|market|digest|threads|refresh|clean|subreddits|reddit|reddit-brief|substack
+run                     # task runner: ./run setup|dashboard|test|check|market|digest|threads|refresh|clean|subreddits|reddit|reddit-brief|substack|x
 .env.example            # every supported env var, documented
 pyproject.toml
 README.md
@@ -166,7 +164,7 @@ must surface this clearly.
 - `data/snapshots.db` is the production database and is version-controlled.
 - The Action commits `data/snapshots.db` back to `main` automatically after each run.
 - Local runs of the refresh job are for testing only — **DO NOT commit
-  `data/snapshots.db`, `data/fintwit.db`, `data/reddit.db` or `data/substack.db` from a local sandbox run** (it will
+  `data/snapshots.db`, `data/reddit.db`, `data/substack.db` or `data/x.db` from a local sandbox run** (it will
   overwrite production data with incomplete/test results).
 - One sanctioned exception: the owner's local Reddit digest
   (`./run reddit-brief`, `scripts/reddit_brief_local.sh`) pushes

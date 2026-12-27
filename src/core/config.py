@@ -14,9 +14,6 @@ FRED_API_KEY: str = os.environ.get("FRED_API_KEY", "").strip()
 # ---------------------------------------------------------------------------
 # Social media credentials (all optional — scrapers degrade gracefully)
 # ---------------------------------------------------------------------------
-# X (Twitter): API v2 bearer token for the recent-search endpoint.
-X_BEARER_TOKEN: str = os.environ.get("X_BEARER_TOKEN", "").strip()
-
 # Apify managed Reddit scraper (paid). Not wired into any pull today: kept as a
 # possible backend for a Reddit-wide keyword search, which the free archive
 # refuses. See core/social_media/reddit/apify_client.py.

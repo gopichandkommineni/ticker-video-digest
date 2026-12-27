@@ -81,31 +81,30 @@ often.**
 
 ### `data/` — the results
 
-Three SQLite database files. SQLite is a whole database that lives in a single
+SQLite database files. SQLite is a whole database that lives in a single
 file; nothing to install or run.
 
 | File | Holds |
 |---|---|
 | `snapshots.db` | The dashboard's data: prices, signals, social mentions, congress trades. ~20 MB. |
-| `fintwit.db` | The separate tweet archive. Emptied on 2026-12-16, so not there until a tweet job runs again. |
 | `reddit.db` | Reddit posts and top comments per stock, collected daily. Kept small. |
 | `substack.db` | Substack newsletter posts per stock, collected daily. Kept small. |
+| `x.db` | Tweets about the topics you choose to follow on X. Not there until the first X pull is saved. Kept small. |
 
-Both are **committed into git**, which is unusual for data but deliberate: it's
-how the automated job hands fresh results to the deployed dashboard. Both are
-production data — read [`data/README.md`](../../data/README.md) before touching
-either.
+They are all **committed into git**, which is unusual for data but deliberate:
+it's how the automated jobs hand fresh results to the deployed dashboard. They
+are production data — read [`data/README.md`](../../data/README.md) before
+touching any of them.
 
 ### `src/` — all the logic
 
-Four packages. If you're reading code to understand a number on the screen,
+Three packages. If you're reading code to understand a number on the screen,
 this is where you end up.
 
 | Package | Contains |
 |---|---|
 | `casino_dashboard/` | **The product.** Split into `data/` (fetching), `db/` (storing), `signals/` (calculating), `jobs/` (the scheduled work), `ui/` (display helpers). |
-| `core/` | Shared plumbing: config, caching, market indicators, Reddit and X clients. Used by everything. |
-| `fintwit/` | An independent pipeline archiving finance tweets. Own database, own schedules. |
+| `core/` | Shared plumbing: config, caching, market indicators — and `core/sources/`, which pulls what people say about any topic from Reddit and X. Used by everything. |
 | `ticker_digest/` | The original YouTube idea, now working: reads videos about a stock and tells you what's *new*. Run it with `./run digest RKLB`. |
 
 Read [`src/README.md`](../../src/README.md) for how they depend on each other.

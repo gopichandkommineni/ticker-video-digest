@@ -42,9 +42,8 @@ The layout mirrors the packages under `src/`:
 | `test_shell_scripts.py` | `run`, `scripts/*.sh` (portability: macOS bash 3.2) |
 | `test_reddit_*`, `test_subreddit_*`, `test_social_media_*`, `test_apewisdom_*`, `test_arctic_shift*`, `test_apify_*`, `test_substack` | `src/core/social_media/` |
 | `test_sources_reddit_*` (with the in-memory archive in `reddit_fakes.py`) | `src/core/sources/reddit/` — pulling any topic; `test_casino_reddit_ingest_job` covers its dashboard adapter |
-| `test_storage_*`, `test_worker_pool_*`, `test_orchestration*`, `test_fintwit_*`, `test_rate_limiter*`, `test_reconciler*` | `src/fintwit/` |
+| `test_sources_x_*` (with the in-memory X in `x_fakes.py`) | `src/core/sources/x/` — pulling any topic from X: the client (fake HTTP), topics and queries, pulls, storage, replies, exports, the CLI |
 | `test_digest_*`, `test_youtube_client`, `test_youtube_channels`, `test_transcripts`, `test_analyzer` | `src/ticker_digest/` — the YouTube insight threads |
-| `test_migrate_*` | the migration scripts |
 
 `conftest.py` holds fixtures shared by everything; `digest_helpers.py` holds
 the builders the `test_digest_*` files share.
